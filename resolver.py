@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 import config
+import remark_compare
 import rule_engine
 
 MATCH = 1
@@ -130,6 +131,24 @@ def _major_tag_fields(A_std, B_std, a_pos, b_pos):
     return state, penalty
 
 
+def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
+    """结构化备注属性比较：返回 (hard, penalty, score)。"""
+    n = len(a_pos)
+    a_vals = (_take(A_std, "remark_struct", a_pos)
+              if "remark_struct" in A_std.columns else np.array([None] * n, dtype=object))
+    b_vals = (_take(B_std, "remark_struct", b_pos)
+              if "remark_struct" in B_std.columns else np.array([None] * n, dtype=object))
+    hard = np.zeros(n, dtype=bool)
+    penalty = np.zeros(n, dtype=np.int64)
+    score = np.zeros(n, dtype=np.int64)
+    for i, (a, b) in enumerate(zip(a_vals, b_vals)):
+        res = remark_compare.compare_remark_struct(a, b)
+        hard[i] = bool(res["hard"])
+        penalty[i] = int(res["penalty"])
+        score[i] = int(res["score"])
+    return hard, penalty, score
+
+
 def compare_edges(A_std, B_std, a_pos, b_pos):
     """对每条边计算全部字段三态。
 
@@ -151,18 +170,23 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
+    states["remark_struct_hard"], states["remark_struct_penalty"], \
+        states["remark_struct_score"] = _remark_struct_fields(
+            A_std, B_std, a_pos, b_pos)
 
     hard_fields = hard_state_fields()
     hard = np.zeros(len(a_pos), dtype=bool)
     for name in hard_fields:
         hard |= states[name] == CONFLICT
+    hard |= states["remark_struct_hard"]
 
     conflicts = np.empty(len(a_pos), dtype=object)
     conflicts[:] = None
     for i in np.flatnonzero(hard):
-        conflicts[i] = tuple(
-            name for name in hard_fields if states[name][i] == CONFLICT
-        )
+        names = [name for name in hard_fields if states[name][i] == CONFLICT]
+        if states["remark_struct_hard"][i]:
+            names.append("remark_struct")
+        conflicts[i] = tuple(names)
 
     states["hard_conflict"] = hard
     states["conflicts"] = conflicts
@@ -200,9 +224,14 @@ def encode_keys(states):
     evidence14 = 8 * k1 + 4 * k2 + 2 * k3 + k4
     key_code = (12 * evidence14 + 4 * (2 - c5) + 2 * k6 + k7).astype(np.int16)
 
-    # 备注关键词作为 key_code 同等时的次级排序：惩罚分越小越优先。
-    # 低 12 位放“4095 - 惩罚分”，保证 key_code 相差 1 时仍压过关键词差异。
-    penalty = states["major_tag_penalty"].astype(np.int64)
+    # 备注关键词与结构化属性作为 key_code 同等时的次级排序：惩罚分越小越优先。
+    # 结构化属性只做同层择优，不改变核心证据 key_code；硬冲突已在 compare_edges 淘汰。
+    penalty = (
+        states["major_tag_penalty"].astype(np.int64)
+        + 4 * states["remark_struct_penalty"].astype(np.int64)
+        - 8 * states["remark_struct_score"].astype(np.int64)
+    )
+    penalty = np.maximum(penalty, 0)
     rank_code = (key_code.astype(np.int64) * 4096 +
                  (4095 - np.minimum(penalty, 4095))).astype(np.int32)
 

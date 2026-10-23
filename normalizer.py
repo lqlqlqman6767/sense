@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 import config
+import remark_parser
 
 _WS_RE = re.compile(r"\s+")
 _INT_DOT_ZERO_RE = re.compile(r"^[0-9]+\.0$")
@@ -695,13 +696,13 @@ A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
     "batch_order", "batch_name_std", "batch_check", "layer", "major_group", "remark_mask",
-    "major_name_mask", "collect",
+    "major_name_mask", "collect", "remark_struct",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "major_group", "remark_mask", "major_name_mask", "collect",
+    "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
 BATCH_CHECK_VALUES = (
@@ -802,6 +803,29 @@ def _or_sources(sources, order, n):
         for i, value in enumerate(sources[key]):
             result[i] |= int(value)
     return np.array(result, dtype=object)
+
+
+def _join_remark_sources(sources, order):
+    """把多个备注来源拼成一条原文，供结构化解析；保持原顺序并去重。"""
+    arrays = {key: np.asarray(sources[key], dtype=object) for key in order}
+    n = len(next(iter(arrays.values()))) if arrays else 0
+    out = []
+    for i in range(n):
+        vals = []
+        for key in order:
+            v = arrays[key][i]
+            if v is None or v == "":
+                continue
+            s = str(v)
+            if s and s not in vals:
+                vals.append(s)
+        out.append(" | ".join(vals))
+    return np.array(out, dtype=object)
+
+
+def _parse_remark_column(texts):
+    """逐条解析备注并返回 object 数组；解析器内部有缓存。"""
+    return np.array([remark_parser.parse_remark(x) for x in texts], dtype=object)
 
 
 def _first_distinct(columns, mask, limit=EXAMPLE_LIMIT):
@@ -1075,6 +1099,16 @@ def normalize_b(B_kept, legal, verbose=True):
         "batch_remark": mask_fragments.to_numpy(dtype=object),
     }
     remark_mask = _or_sources(sources, config.B_REMARK_SOURCES, n)
+    text_sources = {
+        "remark_major": raw_remark_major,
+        "batch_remark_merged": merged,
+        "remark_plan": raw_remark_plan,
+        "batch_body": body,
+        "batch_remark": fragments,
+    }
+    remark_struct = _parse_remark_column(
+        _join_remark_sources(text_sources, config.B_REMARK_SOURCES)
+    )
 
     if "b_id" in B_kept.columns:
         b_id = B_kept["b_id"].reset_index(drop=True).to_numpy(dtype=object)
@@ -1097,6 +1131,7 @@ def normalize_b(B_kept, legal, verbose=True):
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
         "collect": collect,
+        "remark_struct": remark_struct,
     }
     for src, out in config.SCORE_COLUMNS:
         data[out] = pd.to_numeric(
@@ -1184,6 +1219,17 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     sources["batch_remark"] = mask_fragments.to_numpy(dtype=object)
     sources["batch_body"] = mask_body.to_numpy(dtype=object)
     remark_mask = _or_sources(sources, config.A_REMARK_SOURCES, n)
+    text_sources = {
+        "remark_major": raw_remark_major,
+        "remark_plan": raw_remark_plan,
+        "remark_direction": raw_remark_direction,
+        "remark_group": raw_remark_group,
+        "batch_remark": fragments,
+        "batch_body": body,
+    }
+    remark_struct = _parse_remark_column(
+        _join_remark_sources(text_sources, config.A_REMARK_SOURCES)
+    )
 
     A_std = pd.DataFrame({
         "a_pos": np.arange(n, dtype=np.int64),
@@ -1199,6 +1245,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
         "collect": collect,
+        "remark_struct": remark_struct,
     }, columns=list(A_STD_COLUMNS))
 
     # ---- 诊断 ----
