@@ -9,6 +9,7 @@ import pandas as pd
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import config
+import normalizer
 
 
 def header_csv(path):
@@ -22,6 +23,10 @@ def assert_cols(cols, expected, label):
 
 
 def main():
+    assert normalizer.is_collect_batch("本科批征集")
+    assert normalizer.is_collect_batch("专科批征集")
+    assert not normalizer.is_collect_batch("本科批")
+
     a_header = header_csv(config.INPUT_A)
     assert_cols(a_header, [
         "生源地", "院校名称", "批次", "科类", "专业组代码", "专业代码",
