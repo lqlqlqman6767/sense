@@ -18,7 +18,7 @@ import pandas as pd
 
 import config
 
-_KEY_COLUMNS = ["school_id", "province", "major_base"]
+_KEY_COLUMNS = ["school_id", "province", "major_base", "collect"]
 _EDGE_COLUMNS = ["a_pos", "b_pos", "b_id", "recall_mask"]
 _FIELD_NAMES = ("school_id", "province", "major_name")
 
@@ -61,6 +61,8 @@ def _recall(keys, index_frame, mask_bit):
 
 def build_candidates(A_std, index, alias):
     """由 A_std 与 BIndex 生成 CandidateSet。alias: A 专业名称主体 -> B 专业名称主体（标准化后）。"""
+    if "collect" not in A_std.columns:
+        A_std = A_std.assign(collect=False)
     a_pos = A_std["a_pos"].to_numpy(dtype=np.int64)
     present = {f: A_std[f].notna().to_numpy() for f in _FIELD_NAMES}
     req_ok = present["school_id"] & present["province"] & present["major_name"]
@@ -78,6 +80,7 @@ def build_candidates(A_std, index, alias):
         "school_id": A_std["school_id"].to_numpy(dtype=object)[req_ok],
         "province": A_std["province"].to_numpy(dtype=object)[req_ok],
         "major_base": A_std["major_base"].to_numpy(dtype=object)[req_ok],
+        "collect": A_std["collect"].to_numpy(dtype=bool)[req_ok],
     })
 
     # 基础召回

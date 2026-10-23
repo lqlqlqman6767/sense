@@ -73,6 +73,11 @@ def norm_school(x):
     return norm_text(x)
 
 
+def is_collect_batch(x):
+    """批次原始/清洗文本是否含“征集”。用于 A/B 征集批次互斥召回。"""
+    return "征集" in (norm_text(x) or "")
+
+
 def norm_province_id(x):
     """A 的 province_id：norm_code 后为 6 位数字时取前 2 位查国标前缀表，否则 None。"""
     s = norm_code(x)
@@ -690,13 +695,13 @@ A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
     "batch_order", "batch_name_std", "batch_check", "layer", "major_group", "remark_mask",
-    "major_name_mask",
+    "major_name_mask", "collect",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "major_group", "remark_mask", "major_name_mask",
+    "major_group", "remark_mask", "major_name_mask", "collect",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
 BATCH_CHECK_VALUES = (
@@ -1031,6 +1036,7 @@ def normalize_b(B_kept, legal, verbose=True):
     raw_code = _get_col(B_kept, cols["major_code"])
     raw_subject = _get_col(B_kept, cols["subject"])
     raw_batch = _get_col(B_kept, cols["batch"])
+    collect = vec_map(raw_batch, is_collect_batch)
     raw_group = _get_col(B_kept, cols["major_group"])
     raw_layer1 = _get_col(B_kept, cols["layer_primary"])
     raw_layer2 = _get_col(B_kept, cols["layer_secondary"])
@@ -1090,6 +1096,7 @@ def normalize_b(B_kept, legal, verbose=True):
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
+        "collect": collect,
     }
     for src, out in config.SCORE_COLUMNS:
         data[out] = pd.to_numeric(
@@ -1146,6 +1153,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     raw_code = _get_col(A_scope_raw, cols["major_code"])
     raw_subject = _get_col(A_scope_raw, cols["subject"])
     raw_batch_type = _get_col(A_scope_raw, cols["batch"])
+    collect = vec_map(raw_batch_type, is_collect_batch)
     raw_group = _get_col(A_scope_raw, cols["major_group"])
     raw_remark_major = _get_col(A_scope_raw, cols["remark_major"])
     raw_remark_plan = _get_col(A_scope_raw, cols["remark_plan"])
@@ -1190,6 +1198,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
+        "collect": collect,
     }, columns=list(A_STD_COLUMNS))
 
     # ---- 诊断 ----

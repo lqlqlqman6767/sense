@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-INDEX_COLUMNS = ["school_id", "province", "major_base", "b_pos", "b_id"]
-_KEY_COLUMNS = ["school_id", "province", "major_base"]
+INDEX_COLUMNS = ["school_id", "province", "major_base", "collect", "b_pos", "b_id"]
+_KEY_COLUMNS = ["school_id", "province", "major_base", "collect"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,8 @@ class BIndex:
 
 def build_index(B_std):
     """由 B_std 构建基础索引，返回 BIndex，并打印未入索引的 B 行数。"""
+    if "collect" not in B_std.columns:
+        B_std = B_std.assign(collect=False)
     keep = B_std[_KEY_COLUMNS].notna().all(axis=1)
     frame = B_std.loc[keep, INDEX_COLUMNS]
     frame = frame.sort_values("b_id", kind="stable").reset_index(drop=True)
