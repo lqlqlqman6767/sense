@@ -22,8 +22,9 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/26招生计划.xlsx")
-INPUT_B = resolve_path("data/26年专业分数据.xlsx")
+INPUT_A = resolve_path("data/2026年全国招生计划合并-0915.csv")
+INPUT_B = resolve_path("data/江西清洗结果.xlsx")
+INPUT_A_ENCODING = "utf-8-sig"
 OUTPUT = resolve_path("output/匹配结果.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
 SHEET_A = 0
@@ -49,20 +50,30 @@ PREVIEW_OUTPUT_DIR = resolve_path("output")
 # 2. 列映射
 # ============================================================
 
-# 标准字段 -> A 真实列名（11 项）
+# 标准字段 -> A 真实列名（2026 合并计划表）
 A_COLUMNS = {
-    "school_id": "school_id",
-    "province": "province_id",
-    "major_name": "special_name",
-    "major_code": "special_code",
-    "subject": "subject",
-    "batch": "batch_type",
-    "major_group": "major_group",
-    "remark_major": "major_remark",
-    "remark_plan": "remark",
-    "remark_direction": "major_direction",
-    "remark_group": "major_group_remark",
+    "school_id": "院校名称",
+    "province": "生源地",
+    "major_name": "专业名称",
+    "major_code": "专业代码",
+    "subject": "科类",
+    "batch": "批次",
+    "major_group": "专业组代码",
+    "remark_major": "专业备注",
+    "remark_plan": "招生类型",
+    "remark_direction": "专业方向",
+    "remark_group": "专业组备注",
 }
+
+# 2026 新表新增的五个展示列：输出列 -> 源列；值必须与源列完全一致。
+A_DERIVED_COLUMNS = (
+    ("最低一年录取人数", "录取人数"),
+    ("最近一年录取人数", "录取人数"),
+    ("最近一年最低分", "最低分"),
+    ("最近一年最低位次", "最低位次"),
+    ("最近一年最高分", "最高分"),
+    ("最近一年最高位次", "最高位次"),
+)
 
 # A 备注来源（顺序即提取顺序）；batch_remark / batch_body 为批次清洗派生字段
 A_REMARK_SOURCES = (
@@ -74,23 +85,23 @@ A_REMARK_SOURCES = (
     "batch_body",
 )
 
-# 标准字段 -> B 真实列名（15 项，表头全文以真实文件为准）
+# 标准字段 -> B 真实列名（江西清洗结果）
 B_COLUMNS = {
-    "school_id": "院校ID",
+    "school_id": "院校",
     "province": "省份",
     "major_name": "专业名称",
     "major_code": "专业代码",
-    "subject": "选科",  # 只精确对应“选科”列，“选科组合（如 物理+化学）”不参与
+    "subject": "科类",
     "batch": "批次",
-    "major_group": "专业组名称",
-    "layer_primary": "层次：本科/专科",
-    "layer_secondary": "层级",
-    "granularity": "数据颗粒度：专业分/专业组分/院校分",
+    "major_group": "专业组代码",
+    "layer_primary": "层次",
+    "layer_secondary": "层次",
+    "granularity": "数据颗粒度",
     "soft_delete": "软删除标记：0正常 1已删除",
     "is_current": "当前有效标记：0历史 1当前有效",
     "remark_major": "专业备注",
     "remark_batch": "批次备注",
-    "remark_plan": "计划性质（如 非定向）",
+    "remark_plan": "计划性质",
 }
 
 # B 备注来源；batch_remark_merged = “批次备注”列 + 批次括号/“-后缀”片段

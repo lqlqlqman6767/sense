@@ -38,31 +38,50 @@ def _resolve_engine(engine):
 
 
 def read_table(path, sheet=0, engine=None) -> pd.DataFrame:
-    """读取 Excel 工作表，所有单元格保留原始值（dtype=object，空单元格为 ""）。
+    """读取 Excel/CSV，所有单元格保留原始值（dtype=object，空值为 ""）。
 
-    失败（文件不存在、工作表不存在、无法解析）统一抛 InputError。
+    CSV 使用 config.INPUT_A_ENCODING；失败统一抛 InputError。
     """
-    if engine is None:
-        engine = config.EXCEL_READ_ENGINE
     abs_path = Path(path).resolve()
-    engine = _resolve_engine(engine)
 
     def fail(reason):
-        return InputError(f"无法读取 Excel：{abs_path}，工作表={sheet!r}，原因：{reason}")
+        return InputError(f"无法读取输入表：{abs_path}，工作表={sheet!r}，原因：{reason}")
 
     if not abs_path.is_file():
         raise fail("文件不存在")
+
     try:
-        df = pd.read_excel(
-            abs_path, sheet_name=sheet, dtype=object, engine=engine,
-            keep_default_na=False, na_values=[],
-        )
+        if abs_path.suffix.lower() == ".csv":
+            df = pd.read_csv(
+                abs_path, dtype=object, keep_default_na=False, na_values=[],
+                encoding=config.INPUT_A_ENCODING, low_memory=False,
+            )
+        else:
+            if engine is None:
+                engine = config.EXCEL_READ_ENGINE
+            engine = _resolve_engine(engine)
+            df = pd.read_excel(
+                abs_path, sheet_name=sheet, dtype=object, engine=engine,
+                keep_default_na=False, na_values=[],
+            )
     except Exception as e:  # noqa: BLE001 - 统一包装
         raise fail(f"{type(e).__name__}: {e}") from e
 
     df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
-    print(f"[读取] {abs_path.name} | 工作表={sheet!r} | 原始数据行数={len(df)}")
+    kind = "CSV" if abs_path.suffix.lower() == ".csv" else "Excel"
+    print(f"[读取] {abs_path.name} | {kind} | 原始数据行数={len(df)}")
     return df
+
+
+def add_a_derived_columns(A_raw: pd.DataFrame) -> pd.DataFrame:
+    """补齐 2026 A 表五个展示列，值严格复制自对应源列。"""
+    out = A_raw.copy()
+    for target, source in config.A_DERIVED_COLUMNS:
+        if source in out.columns:
+            out[target] = out[source]
+        elif target not in out.columns:
+            out[target] = ""
+    return out
 
 
 def assign_a_rows(A_raw: pd.DataFrame) -> pd.DataFrame:
@@ -92,6 +111,8 @@ _WHOLE_DOT_ZERO = re.compile(r"^[0-9]+\.0$")
 _NOT_RUN = "未执行"
 # 3 个特殊列的标准字段
 _SPECIAL_B_FIELDS = ("granularity", "soft_delete", "is_current")
+# 新 B 表没有“批次备注”列；缺失时保留为内部空值，不向输出补列。
+_OPTIONAL_B_FIELDS = ("remark_batch",)
 
 
 def check_columns(df: pd.DataFrame, mapping: dict, table: str) -> list:
@@ -109,6 +130,12 @@ def check_columns(df: pd.DataFrame, mapping: dict, table: str) -> list:
 
     for std, real in mapping.items():
         real_s = real.strip()
+        if table == "B" and std in _OPTIONAL_B_FIELDS:
+            if real_s in present:
+                continue
+            missing.append(std)
+            print(f"[警告] B 表缺少可选列：{real_s}，按空值处理")
+            continue
         if table == "B" and std in _SPECIAL_B_FIELDS:
             if real_s in present:
                 continue

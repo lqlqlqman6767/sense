@@ -62,6 +62,17 @@ _MAJOR_GROUP_STRIP_TOKENS = tuple(
 )
 
 
+def norm_province(x):
+    """省份原值：支持 6 位省份 ID，也支持“江西/江西省”等名称。"""
+    s = norm_province_id(x)
+    return s if s is not None else norm_province_name(x)
+
+
+def norm_school(x):
+    """院校名称：仅做 norm_text；2026 两表统一使用院校名称匹配。"""
+    return norm_text(x)
+
+
 def norm_province_id(x):
     """A 的 province_id：norm_code 后为 6 位数字时取前 2 位查国标前缀表，否则 None。"""
     s = norm_code(x)
@@ -721,12 +732,14 @@ def b_batch_chain(province, name, legal=None):
 
 
 def a_batch_chain(province_id, batch_type, table, legal=None):
-    """A 批次链：province_id、batch_type 为原值；map_a_batch_name 得到批次名称后走公共链。
-
-    返回 11 项元组：(batch_name,) + ``_batch_chain_core`` 的 10 项。
-    """
-    province = norm_province_id(province_id)
-    name = map_a_batch_name(province_id, batch_type, table)
+    """A 批次链：兼容旧 (province_id, batch_type) 编码和新 (生源地, 批次) 名称。"""
+    province = norm_province(province_id)
+    raw = norm_text(batch_type)
+    name = None
+    if raw is not None and norm_code(raw) is not None:
+        name = map_a_batch_name(province_id, batch_type, table)
+    if name is None:
+        name = raw
     return (name,) + _batch_chain_core(province, name, legal)
 
 
@@ -919,8 +932,8 @@ def split_scope(A_raw, keys, verbose=True):
     n = len(A_raw)
     raw_school = _get_col(A_raw, config.A_COLUMNS["school_id"])
     raw_province = _get_col(A_raw, config.A_COLUMNS["province"])
-    school = vec_map(raw_school, norm_code).to_numpy(dtype=object)
-    province = vec_map(raw_province, norm_province_id).to_numpy(dtype=object)
+    school = vec_map(raw_school, norm_school).to_numpy(dtype=object)
+    province = vec_map(raw_province, norm_province).to_numpy(dtype=object)
 
     failed = _present(raw_province) & pd.isna(province)
     valid = pd.notna(school) & pd.notna(province)
@@ -1025,7 +1038,7 @@ def normalize_b(B_kept, legal, verbose=True):
     raw_remark_batch = _get_col(B_kept, cols["remark_batch"])
     raw_remark_plan = _get_col(B_kept, cols["remark_plan"])
 
-    school = vec_map(raw_school, norm_code)
+    school = vec_map(raw_school, norm_school)
     province = vec_map(raw_province, norm_province_name)
     major_name = vec_map(raw_name, norm_major)
     major_parts = vec_map(raw_name, major_name_parts)
@@ -1139,8 +1152,8 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     raw_remark_direction = _get_col(A_scope_raw, cols["remark_direction"])
     raw_remark_group = _get_col(A_scope_raw, cols["remark_group"])
 
-    school = vec_map(raw_school, norm_code)
-    province = vec_map(raw_province, norm_province_id)
+    school = vec_map(raw_school, norm_school)
+    province = vec_map(raw_province, norm_province)
     major_name = vec_map(raw_name, norm_major)
     major_parts = vec_map(raw_name, major_name_parts)
     major_base = major_parts.map(lambda p: p[0])

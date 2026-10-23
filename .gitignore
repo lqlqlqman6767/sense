@@ -19,6 +19,8 @@ output/_testtmp/
 output/
 data/*.xlsx
 data/*.xls
+data/*.csv
+!data/批次.csv
 data/*.bak
 db_audit.sqlite
 *.log

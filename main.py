@@ -526,6 +526,7 @@ def main():
 
     A_raw = loader.read_table(config.INPUT_A, config.SHEET_A)
     loader.check_columns(A_raw, config.A_COLUMNS, "A")
+    A_raw = loader.add_a_derived_columns(A_raw)
 
     outcome = run_matching(A_raw, B_kept, a_batch, prov_list, config)
     outcome.b_filter_report = b_filter_report
