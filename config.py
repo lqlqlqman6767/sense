@@ -101,7 +101,7 @@ B_COLUMNS = {
     "is_current": "当前有效标记：0历史 1当前有效",
     "remark_major": "专业备注",
     "remark_batch": "批次备注",
-    "remark_plan": "计划性质",
+    "remark_plan": "招生类型",
 }
 
 # B 备注来源；batch_remark_merged = “批次备注”列 + 批次括号/“-后缀”片段
