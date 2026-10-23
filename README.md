@@ -8,7 +8,7 @@
 
 ```python
 INPUT_A = resolve_path("data/2026年全国招生计划合并-0915.csv")
-INPUT_B = resolve_path("data/江西清洗结果.xlsx")
+INPUT_B = resolve_path("data/30省份全量数据清洗结果.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SHEET_B = 0
 ```
@@ -37,7 +37,7 @@ A 表输出还会补齐五个展示列：
 - `最近一年最高分` = `最高分`
 - `最近一年最高位次` = `最高位次`
 
-## B 表字段
+## B 表字段（30 省份全量清洗结果）
 
 | 标准字段 | 新表列名 |
 |---|---|

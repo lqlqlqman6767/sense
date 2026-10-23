@@ -23,7 +23,7 @@ def resolve_path(p):
 
 
 INPUT_A = resolve_path("data/2026年全国招生计划合并-0915.csv")
-INPUT_B = resolve_path("data/江西清洗结果.xlsx")
+INPUT_B = resolve_path("data/30省份全量数据清洗结果.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 OUTPUT = resolve_path("output/匹配结果.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
