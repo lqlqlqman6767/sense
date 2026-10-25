@@ -132,7 +132,7 @@ def _major_tag_fields(A_std, B_std, a_pos, b_pos):
 
 
 def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
-    """结构化备注属性比较：返回 (hard, penalty, score)。"""
+    """结构化备注属性比较：返回 (hard, penalty, score, core_exact)。"""
     n = len(a_pos)
     a_vals = (_take(A_std, "remark_struct", a_pos)
               if "remark_struct" in A_std.columns else np.array([None] * n, dtype=object))
@@ -145,15 +145,18 @@ def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
     hard = np.zeros(n, dtype=bool)
     penalty = np.zeros(n, dtype=np.int64)
     score = np.zeros(n, dtype=np.int64)
+    core_exact = np.zeros(n, dtype=bool)
     for i, (a, b) in enumerate(zip(a_vals, b_vals)):
         res = remark_compare.compare_remark_struct(a, b)
         hard[i] = bool(res["hard"])
         penalty[i] = int(res["penalty"])
         score[i] = int(res["score"])
-        if a_core[i] and b_core[i] and str(a_core[i]) == str(b_core[i]):
-            # 只做精确同备注加分，不做相似度
-            score[i] += 6
-    return hard, penalty, score
+        if str(a_core[i]) == str(b_core[i]):
+            # 双空备注也算“精确同备注”，用于区分“空备注 A”和“有班型 A”
+            core_exact[i] = True
+            if a_core[i] and b_core[i]:
+                score[i] += 6
+    return hard, penalty, score, core_exact
 
 
 def compare_edges(A_std, B_std, a_pos, b_pos):
@@ -178,7 +181,7 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
     states["remark_struct_hard"], states["remark_struct_penalty"], \
-        states["remark_struct_score"] = _remark_struct_fields(
+        states["remark_struct_score"], states["remark_core_exact"] = _remark_struct_fields(
             A_std, B_std, a_pos, b_pos)
 
     hard_fields = hard_state_fields()
@@ -364,6 +367,14 @@ def decide_for_a(a_pos, a_row, sl):
     hard = np.asarray(sl["hard_conflict"], dtype=bool)
     valid = np.flatnonzero(~hard)
 
+    # 清洗后的专业备注完全相同，是比关键词更硬的决胜证据。
+    # 若存在精确同备注候选，只在精确组内选；仍有多条则继续 U02。
+    if "remark_core_exact" in sl:
+        core = np.asarray(sl["remark_core_exact"], dtype=bool)
+        exact = valid[core[valid]]
+        if len(exact):
+            valid = exact
+
     if len(valid) == 0:
         # U04：全部候选硬冲突
         conflicts = sorted(
@@ -435,6 +446,7 @@ def _sorted_edge_arrays(A_std, B_std, edges):
         hard_conflict=ev["hard_conflict"], conflicts=ev["conflicts"],
         key_code=ev["key_code"], rank_code=ev["rank_code"],
         core_rule=ev["core_rule"], risk_mask=ev["risk_mask"],
+        remark_core_exact=ev["remark_core_exact"],
         b_id=edges["b_id"].to_numpy(dtype=object),
         recall_mask=edges["recall_mask"].to_numpy(),
     )
