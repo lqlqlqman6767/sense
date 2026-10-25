@@ -116,6 +116,7 @@ def _brackets(s):
 def _norm_city(raw):
     c = _norm(raw)
     c = re.sub(r"^(?:面向|为)", "", c)
+    c = re.sub(r"(?:地区|区域)$", "", c)
     c = re.sub(r"(?:就业|招生|定向培养)$", "", c)
     c = c.strip(" :;,，；、")
     if not c:
@@ -190,6 +191,8 @@ def _extract_restrictions(s):
 
 def _clean_token(t):
     t = re.sub(r"[。.;；,，、\s]+$", "", t.strip())
+    if t.startswith("(") and t.endswith(")") and t.count("(") == t.count(")"):
+        t = t[1:-1].strip()
     while t.endswith(")") and t.count(")") > t.count("("):
         t = t[:-1].rstrip("。.;；,，、 ")
     t = re.sub(r"^(?:(?:包含|含)[:：]?|专业[:：]?)", "", t)

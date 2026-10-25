@@ -69,6 +69,11 @@ def compare_remark_struct(a, b):
     else:
         states["project"] = UNKNOWN
         unknown.append("project")
+        if aps and not bps:
+            # A 有明确项目、B 没写：B 可能是更粗粒度记录，不能当完全一致
+            penalty += 2
+        elif bps and not aps:
+            penalty += 1
 
     # 2. 定向就业地区：关键属性
     ac, bc = _sig(a.get("employment_city")), _sig(b.get("employment_city"))
@@ -84,6 +89,11 @@ def compare_remark_struct(a, b):
     else:
         states["employment_city"] = UNKNOWN
         unknown.append("employment_city")
+        if ac and not bc:
+            # A 指定就业城市、B 没写：优先给能对上的 B
+            penalty += 4
+        elif bc and not ac:
+            penalty += 1
 
     # 3. 培养方向：双方均有且不同 -> 关键冲突；一方缺失 -> 未知
     ad, bd = _sig(a.get("training_direction")), _sig(b.get("training_direction"))
@@ -99,6 +109,10 @@ def compare_remark_struct(a, b):
     else:
         states["training_direction"] = UNKNOWN
         unknown.append("training_direction")
+        if ad and not bd:
+            penalty += 2
+        elif bd and not ad:
+            penalty += 1
 
     # 4. 专业清单：双方均有时比较完整集合
     al = _list_sig(a.get("professional_list"))
