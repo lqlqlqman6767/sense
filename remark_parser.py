@@ -72,6 +72,19 @@ def _norm(s):
     return s.strip()
 
 
+def _core_text(s):
+    """去掉括号/标点后的精确备注文本，用于“完全相同”决胜，不做相似度。"""
+    s = _norm(s)
+    s = re.sub(r"[()（）\s,，、;；:：。]", "", s)
+    s = re.sub(r"^(?:包含|含)?(?:专业[:：]?)", "", s)
+    return s
+
+
+def core_text(raw):
+    """公开的精确备注文本，用于 resolver 的“同备注”决胜。"""
+    return _core_text("" if raw is None else str(raw))
+
+
 def _split_top(s, delimiters=",，、;；"):
     """按括号外的分隔符切分，保留嵌套括号内容。"""
     out = []
@@ -241,6 +254,21 @@ def _extract_professional_list(s):
     return list(max(candidates, key=len))
 
 
+def _extract_project_detail(s):
+    """专项细分：国家专项/地方专项/高校专项/苏区专项等。"""
+    details = (
+        ("国家专项", "国家专项"),
+        ("地方专项", "地方专项"),
+        ("高校专项", "高校专项"),
+        ("苏区专项", "苏区专项"),
+        ("乡村振兴专项", "乡村振兴专项"),
+    )
+    for word, canonical in details:
+        if word in s:
+            return canonical
+    return None
+
+
 def _extract_projects(s):
     """返回 (projects, primary, level)；一个备注可能同时有中外合作+双学士等。"""
     found = []
@@ -285,6 +313,7 @@ def _unparsed(s, project, city, directions, campus, restrictions, languages, maj
 def _parse_cached(raw):
     s = _norm(raw)
     projects, project, level = _extract_projects(s) if s else ([], None, None)
+    project_detail = _extract_project_detail(s) if s else None
     city = _extract_city(s) if s else None
     directions = _extract_direction(s) if s else []
     campus = _extract_campus(s) if s else []
@@ -300,8 +329,10 @@ def _parse_cached(raw):
     return {
         "raw": "" if raw is None else str(raw),
         "normalized": s,
+        "core_text": _core_text(s),
         "project": project,
         "projects": list(projects),
+        "project_detail": project_detail,
         "project_level": level,
         "employment_city": city,
         "training_direction": directions[0] if directions else None,

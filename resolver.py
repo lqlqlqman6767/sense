@@ -138,6 +138,10 @@ def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
               if "remark_struct" in A_std.columns else np.array([None] * n, dtype=object))
     b_vals = (_take(B_std, "remark_struct", b_pos)
               if "remark_struct" in B_std.columns else np.array([None] * n, dtype=object))
+    a_core = (_take(A_std, "remark_major_core", a_pos)
+              if "remark_major_core" in A_std.columns else np.array([""] * n, dtype=object))
+    b_core = (_take(B_std, "remark_major_core", b_pos)
+              if "remark_major_core" in B_std.columns else np.array([""] * n, dtype=object))
     hard = np.zeros(n, dtype=bool)
     penalty = np.zeros(n, dtype=np.int64)
     score = np.zeros(n, dtype=np.int64)
@@ -146,6 +150,9 @@ def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
         hard[i] = bool(res["hard"])
         penalty[i] = int(res["penalty"])
         score[i] = int(res["score"])
+        if a_core[i] and b_core[i] and str(a_core[i]) == str(b_core[i]):
+            # 只做精确同备注加分，不做相似度
+            score[i] += 6
     return hard, penalty, score
 
 

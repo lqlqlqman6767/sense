@@ -696,13 +696,14 @@ A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
     "batch_order", "batch_name_std", "batch_check", "layer", "major_group", "remark_mask",
-    "major_name_mask", "collect", "remark_struct",
+    "major_name_mask", "collect", "remark_struct", "remark_major_core",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
     "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
+    "remark_major_core",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
 BATCH_CHECK_VALUES = (
@@ -1109,6 +1110,7 @@ def normalize_b(B_kept, legal, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.B_REMARK_SOURCES)
     )
+    remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     if "b_id" in B_kept.columns:
         b_id = B_kept["b_id"].reset_index(drop=True).to_numpy(dtype=object)
@@ -1132,6 +1134,7 @@ def normalize_b(B_kept, legal, verbose=True):
         "major_name_mask": major_name_mask,
         "collect": collect,
         "remark_struct": remark_struct,
+        "remark_major_core": remark_major_core,
     }
     for src, out in config.SCORE_COLUMNS:
         data[out] = pd.to_numeric(
@@ -1230,6 +1233,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.A_REMARK_SOURCES)
     )
+    remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     A_std = pd.DataFrame({
         "a_pos": np.arange(n, dtype=np.int64),
@@ -1246,6 +1250,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
         "major_name_mask": major_name_mask,
         "collect": collect,
         "remark_struct": remark_struct,
+        "remark_major_core": remark_major_core,
     }, columns=list(A_STD_COLUMNS))
 
     # ---- 诊断 ----

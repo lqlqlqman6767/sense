@@ -7,6 +7,7 @@
 """
 
 import json
+import os
 from pathlib import Path
 
 # ============================================================
@@ -199,7 +200,7 @@ BATCH_ALIAS = {
 # 5. 备注标签
 # ============================================================
 
-REMARK_TAGS_FILE = resolve_path("remark_tags.json")
+REMARK_TAGS_FILE = resolve_path(os.environ.get("REMARK_TAGS_FILE", "remark_tags.json"))
 REMARK_SEPARATOR = "|"
 
 

@@ -52,7 +52,18 @@ def compare_remark_struct(a, b):
     # 1. 项目/培养类型：关键属性；支持一个备注多个项目
     aps = set(a.get("projects") or ([a.get("project")] if a.get("project") else []))
     bps = set(b.get("projects") or ([b.get("project")] if b.get("project") else []))
-    if aps and bps:
+    adetail = _sig(a.get("project_detail"))
+    bdetail = _sig(b.get("project_detail"))
+    if adetail and bdetail:
+        if adetail == bdetail:
+            states["project"] = MATCH
+            matched.append("project")
+            score += 3
+        else:
+            states["project"] = CONFLICT
+            conflicting.append("project_detail")
+            hard = True
+    elif aps and bps:
         if aps & bps:
             states["project"] = MATCH
             matched.append("project")
