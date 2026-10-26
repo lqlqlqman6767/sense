@@ -292,6 +292,7 @@ def build_sheet_a(outcome):
     for col in JUDGMENT_COLUMNS:
         out[col] = judgment[col]
     out = out.reindex(columns=list(A_OUTPUT_COLUMNS))
+    out["院校名称"] = out["院校名称"].map(normalizer.norm_school)
     return out
 
 
@@ -330,6 +331,7 @@ def build_sheet_b(outcome):
     b_to_a = _a_number_by_b(outcome)
     out["关联e_id"] = b_id.map(b_to_a)
     out = out.drop(columns=[c for c in B_DROP_COLUMNS if c in out.columns])
+    out["院校"] = out["院校"].map(normalizer.norm_school)
     return out
 
 

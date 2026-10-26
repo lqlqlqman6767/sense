@@ -23,9 +23,10 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/2026年全国招生计划合并-0915.csv")
-INPUT_B = resolve_path("data/30省份全量数据清洗结果.xlsx")
+INPUT_A = resolve_path("data/四川招生计划.xlsx")
+INPUT_B = resolve_path("data/四川已清洗.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
+SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
 SHEET_A = 0
@@ -201,6 +202,17 @@ BATCH_ALIAS = {
 # ============================================================
 # 5. 备注标签
 # ============================================================
+
+def load_school_name_map(path=SCHOOL_NAME_MAP_FILE):
+    """院校旧名 -> 当前名。文件不存在时返回空映射。"""
+    p = resolve_path(path)
+    if not p.exists():
+        return {}
+    with open(p, "r", encoding="utf-8") as f:
+        return {str(k): str(v) for k, v in json.load(f).items()}
+
+
+SCHOOL_NAME_MAP = load_school_name_map()
 
 REMARK_TAGS_FILE = resolve_path(os.environ.get("REMARK_TAGS_FILE", "remark_tags.json"))
 REMARK_SEPARATOR = "|"

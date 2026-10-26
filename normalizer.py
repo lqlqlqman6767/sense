@@ -70,8 +70,11 @@ def norm_province(x):
 
 
 def norm_school(x):
-    """院校名称：仅做 norm_text；2026 两表统一使用院校名称匹配。"""
-    return norm_text(x)
+    """院校名称：norm_text 后按旧名映射到当前校名。"""
+    s = norm_text(x)
+    if s is None:
+        return None
+    return config.SCHOOL_NAME_MAP.get(s, s)
 
 
 def is_collect_batch(x):
