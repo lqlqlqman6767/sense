@@ -23,8 +23,8 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/四川招生计划.xlsx")
-INPUT_B = resolve_path("data/四川已清洗.xlsx")
+INPUT_A = resolve_path("data/福建招生计划.xlsx")
+INPUT_B = resolve_path("data/福建已清洗.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -152,6 +152,31 @@ PROVINCE_PREFIX_MAP = {
 # 长后缀在前，只删除第一个匹配到的后缀一次
 PROVINCE_SUFFIXES = ("维吾尔自治区", "壮族自治区", "回族自治区", "自治区", "省", "市")
 PROVINCE_NAMES = frozenset(PROVINCE_PREFIX_MAP.values())
+
+
+def province_from_filename(path):
+    """从上传文件名中提取省份关键词；优先取最长匹配。"""
+    stem = Path(path).stem
+    for name in sorted(PROVINCE_NAMES, key=len, reverse=True):
+        if name in stem:
+            return name
+    return None
+
+
+def default_output_path(input_a=None, input_b=None):
+    """按 A/B 文件名中的省份生成输出名，避免不同省份互相覆盖。"""
+    province = province_from_filename(input_a or INPUT_A) or \
+        province_from_filename(input_b or INPUT_B)
+    suffix = f"_{province}" if province else ""
+    return resolve_path(f"output/匹配结果{suffix}.xlsx")
+
+
+OUTPUT = default_output_path(INPUT_A, INPUT_B)
+KEYWORD_REPORT = resolve_path(
+    f"output/备注关键词候选_{province_from_filename(INPUT_A) or province_from_filename(INPUT_B)}.csv"
+    if (province_from_filename(INPUT_A) or province_from_filename(INPUT_B))
+    else "output/备注关键词候选.csv"
+)
 
 # 选科：A、B 共用，整体相等查表
 SUBJECT_MAP = {
