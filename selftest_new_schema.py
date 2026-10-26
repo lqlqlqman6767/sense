@@ -49,16 +49,18 @@ def main():
                             "match_status", "match_rule", "match_level_cn",
                             "reason_desc", "risk"], "ASHEET")
     assert_cols(b.columns, ["院校", "省份", "科类", "批次", "专业组代码",
-                            "专业代码", "专业名称", "专业备注", "层次"], "BSHEET")
-    assert_cols(m.columns, ["院校名称_A", "院校_B", "科类_A", "科类_B",
-                            "最低一年录取人数_A", "最近一年最低分_A",
-                            "最近一年最低位次_A", "最近一年最高分_A",
-                            "最近一年最高位次_A"], "匹配表")
-
-    for target, source in config.A_DERIVED_COLUMNS:
-        left = m[target + "_A"].fillna("").astype(str).reset_index(drop=True)
-        right = m[source + "_A"].fillna("").astype(str).reset_index(drop=True)
-        assert left.equals(right), f"匹配表 {target}_A 与 {source}_A 不一致"
+                            "专业代码", "专业名称", "专业备注", "层次",
+                            "关联e_id", "匹配状态"], "BSHEET")
+    for c in ("人工修正", "整理状态", "来源类型", "首次抓取时间", "更新时间"):
+        assert c not in b.columns, f"BSHEET 不应输出 {c}"
+    assert_cols(m.columns, ["生源地", "批次", "科类", "院校代码", "院校名称",
+                            "专业组代码", "专业组备注", "专业代码", "专业名称",
+                            "专业备注", "专业层次", "专业性质", "编号",
+                            "match_status", "match_rule", "match_level_cn",
+                            "reason_desc", "risk", "院校", "省份",
+                            "关联e_id"], "匹配表")
+    assert not any(c.endswith("_A") or c.endswith("_B") for c in m.columns), \
+        "匹配表不应再输出 _A/_B 重复列"
 
     print(f"A 输入列: {len(a_header)}，B 输入列: {len(b_header)}")
     print(f"输出: ASHEET={len(a)}，BSHEET={len(b)}，匹配表={len(m)}")

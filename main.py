@@ -65,6 +65,9 @@ B_STATUS_MATCHED = "已匹配"
 B_STATUS_UNMATCHED = "未匹配"
 B_STATUS_MISSING_REQUIRED = "未参与匹配(必需字段缺失)"
 
+# B 表输出不展示的维护字段
+B_DROP_COLUMNS = ("人工修正", "整理状态", "来源类型", "首次抓取时间", "更新时间")
+
 SHEET_NAME_A = "ASHEET"
 SHEET_NAME_B = "BSHEET"
 SHEET_NAME_MATCH = "匹配表"
@@ -292,6 +295,18 @@ def build_sheet_a(outcome):
     return out
 
 
+def _a_number_by_b(outcome):
+    """B_ID -> 对应 A 的编号（只映射最终 MATCH）。"""
+    a_numbers = outcome.A_scope_raw["编号"].reset_index(drop=True)
+    final = outcome.final
+    out = {}
+    for row in final.itertuples(index=False):
+        if row.status != "MATCH" or row.bi is None:
+            continue
+        out[str(row.bi)] = a_numbers.iloc[int(row.a_pos)]
+    return out
+
+
 def build_sheet_b(outcome):
     """BSHEET：B 全量原始列（空串 -> None）+ b_id + 匹配状态。不裁剪行。"""
     out = outcome.B_all_raw.reset_index(drop=True).copy()
@@ -311,35 +326,29 @@ def build_sheet_b(outcome):
     filtered_label = "未参与匹配(" + filter_reason + ")"
     status = status.where(~is_filtered, filtered_label)
     out["匹配状态"] = status
+    # B 关联 e_id 输出对应 A 的编号；未匹配为空
+    b_to_a = _a_number_by_b(outcome)
+    out["关联e_id"] = b_id.map(b_to_a)
+    out = out.drop(columns=[c for c in B_DROP_COLUMNS if c in out.columns])
     return out
 
 
 def build_sheet_match(outcome):
-    """匹配表：只含 status=MATCH 的记录，A 字段加 _A、B 字段加 _B，判定结果列不加后缀。"""
+    """匹配表：只含 MATCH，A 表字段 + B 表独有字段，按字段名取并集。"""
     final = outcome.final.reset_index(drop=True)
     is_match = (final["status"] == "MATCH").to_numpy()
 
-    a_cols = outcome.A_scope_raw.reset_index(drop=True)
-    a_part = a_cols.loc[is_match].reset_index(drop=True)
-    a_part = a_part.where(a_part != "", None)
-    a_part.columns = [f"{c}_A" for c in a_part.columns]
-
-    judgment = _judgment_frame(final).loc[is_match].reset_index(drop=True)
+    a_part = outcome.sheet_a.loc[is_match].reset_index(drop=True).copy()
+    a_cols = set(a_part.columns)
 
     bi = final.loc[is_match, "bi"].reset_index(drop=True).to_numpy()
-    b_all = outcome.B_all_raw.reset_index(drop=True).copy()
-    b_all = b_all.where(b_all != "", None)
-    b_part = b_all.set_index("b_id").reindex(bi).reset_index()
-    assert not b_part["b_id"].isna().any() and len(b_part) == len(bi), \
-        "匹配表构建失败：final 中的 bi 必须都能在 B 全量数据中找到"
-    b_part = b_part.drop(columns=["b_id"])
-    b_part.columns = [f"{c}_B" for c in b_part.columns]
+    b_part = outcome.sheet_b.set_index("b_id").reindex(bi).reset_index(drop=True)
+    assert len(b_part) == len(bi) and not b_part.index.isna().any(), \
+        "匹配表构建失败：final 中的 bi 必须都能在 B 表中找到"
+    # 同名 A 字段只保留 A 侧，B 只追加 A 没有的字段，避免 _A/_B 重复列
+    b_extra = b_part.drop(columns=[c for c in b_part.columns if c in a_cols], errors="ignore")
 
-    out = pd.concat(
-        [a_part.reset_index(drop=True), b_part.reset_index(drop=True),
-         judgment.reset_index(drop=True)],
-        axis=1,
-    )
+    out = pd.concat([a_part, b_extra.reset_index(drop=True)], axis=1)
     return out
 
 
