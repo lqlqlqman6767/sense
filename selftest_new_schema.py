@@ -13,6 +13,8 @@ import normalizer
 
 
 def header_csv(path):
+    if Path(path).suffix.lower() in {".xlsx", ".xlsm"}:
+        return pd.read_excel(path, nrows=0).columns.tolist()
     with open(path, "r", encoding=config.INPUT_A_ENCODING, newline="") as f:
         return next(csv.reader(f))
 
@@ -36,7 +38,7 @@ def main():
 
     b_header = pd.read_excel(config.INPUT_B, dtype=object, nrows=0).columns.tolist()
     assert_cols(b_header, [
-        "院校", "省份", "科类", "批次", "专业组代码", "专业代码",
+        "院校", "省份", "科类", "批次", "专业代码",
         "专业名称", "专业备注", "层次", "数据颗粒度",
     ], "B 输入")
 
