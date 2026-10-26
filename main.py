@@ -46,6 +46,13 @@ JUDGMENT_COLUMNS = (
     "match_status", "match_rule", "match_level", "match_level_cn",
     "reason", "reason_desc", "risk",
 )
+# ASHEET 精简输出列（顺序即用户要求）
+A_OUTPUT_COLUMNS = (
+    "生源地", "批次", "科类", "院校代码", "院校名称", "专业组代码",
+    "专业组备注", "专业代码", "专业名称", "专业备注", "专业层次",
+    "专业性质", "编号", "match_status", "match_rule", "match_level_cn",
+    "reason_desc", "risk",
+)
 FINAL_COLUMNS = (
     "a_pos", "a_row", "status", "bi", "rule", "level", "reason", "risk",
     "reason_detail", "assignable", "fallback",
@@ -278,6 +285,7 @@ def build_sheet_a(outcome):
     judgment = _judgment_frame(outcome.final)
     for col in JUDGMENT_COLUMNS:
         out[col] = judgment[col]
+    out = out.reindex(columns=list(A_OUTPUT_COLUMNS))
     return out
 
 

@@ -43,11 +43,11 @@ def main():
     out = pd.read_excel(config.OUTPUT, sheet_name=None, dtype=object)
     assert set(out) == {"ASHEET", "BSHEET", "匹配表"}, f"输出 sheet: {list(out)}"
     a, b, m = out["ASHEET"], out["BSHEET"], out["匹配表"]
-    assert_cols(a.columns, ["生源地", "院校名称", "批次", "科类", "专业组代码",
-                            "专业代码", "专业名称", "专业备注",
-                            "最低一年录取人数", "最近一年录取人数",
-                            "最近一年最低分", "最近一年最低位次",
-                            "最近一年最高分", "最近一年最高位次"], "ASHEET")
+    assert_cols(a.columns, ["生源地", "批次", "科类", "院校代码", "院校名称",
+                            "专业组代码", "专业组备注", "专业代码", "专业名称",
+                            "专业备注", "专业层次", "专业性质", "编号",
+                            "match_status", "match_rule", "match_level_cn",
+                            "reason_desc", "risk"], "ASHEET")
     assert_cols(b.columns, ["院校", "省份", "科类", "批次", "专业组代码",
                             "专业代码", "专业名称", "专业备注", "层次"], "BSHEET")
     assert_cols(m.columns, ["院校名称_A", "院校_B", "科类_A", "科类_B",
@@ -56,9 +56,9 @@ def main():
                             "最近一年最高位次_A"], "匹配表")
 
     for target, source in config.A_DERIVED_COLUMNS:
-        left = a[target].fillna("").astype(str).reset_index(drop=True)
-        right = a[source].fillna("").astype(str).reset_index(drop=True)
-        assert left.equals(right), f"A 表 {target} 与 {source} 不一致"
+        left = m[target + "_A"].fillna("").astype(str).reset_index(drop=True)
+        right = m[source + "_A"].fillna("").astype(str).reset_index(drop=True)
+        assert left.equals(right), f"匹配表 {target}_A 与 {source}_A 不一致"
 
     print(f"A 输入列: {len(a_header)}，B 输入列: {len(b_header)}")
     print(f"输出: ASHEET={len(a)}，BSHEET={len(b)}，匹配表={len(m)}")
