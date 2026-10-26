@@ -13,7 +13,7 @@ import normalizer as nz
 
 BASE = Path(__file__).resolve().parent
 OUT = BASE / "output"
-SOURCE = OUT / "匹配结果_定向标签测试.xlsx"
+SOURCE = OUT / "匹配结果_江苏_新增关键词.xlsx"
 
 GENERIC = {
     "普通类", "本科", "专科", "公办", "民办", "普通批", "本科批", "提前批",
@@ -130,7 +130,7 @@ def main():
             "示例B": f"{br['院校']} / {br['专业名称']} / {br['专业备注']}",
         })
 
-    stem = "未匹配_同专业备注相似_全部"
+    stem = "江苏_未匹配_同专业备注相似"
     for name, data, cols in (
         (f"{stem}_配对.csv", all_rows_out, list(all_rows_out[0]) if all_rows_out else ["A专业备注", "B专业备注"]),
         (f"{stem}_B去重.csv", best_out, list(best_out[0]) if best_out else ["B_ID"]),

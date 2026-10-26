@@ -23,8 +23,8 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/福建招生计划.xlsx")
-INPUT_B = resolve_path("data/福建已清洗.xlsx")
+INPUT_A = resolve_path("data/江苏招生计划.xlsx")
+INPUT_B = resolve_path("data/江苏已清洗.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -384,7 +384,7 @@ _GLOSSARY_RISK_TAGS = (
     "层次不一致", "选科不一致", "专业组不一致", "专业代码不一致",
     "备注关键词多余", "备注关键词不一致", "弱匹配补救",
 )
-_MAX_REMARK_TAGS = 512  # 掩码用 Python int，不受 int64 位数限制
+_MAX_REMARK_TAGS = 1024  # 掩码用 Python int，不受 int64 位数限制
 _FORBIDDEN_SEPARATORS = frozenset({"(", ")", "（", "）", "-"})
 
 
