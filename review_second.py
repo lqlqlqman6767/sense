@@ -51,6 +51,16 @@ def _raw(struct):
     return _text(struct)
 
 
+def _class_kind(text):
+    """班型：基地 / 综合班 / 空。用于区分同名专业下的不同班。"""
+    s = _text(text)
+    if "基地" in s:
+        return "基地"
+    if "综合班" in s:
+        return "综合班"
+    return ""
+
+
 def apply_second_pass(A_std, B_std, final):
     """返回 (更新后的 final, 二次匹配条数)。"""
     out = final.copy()
@@ -75,17 +85,34 @@ def apply_second_pass(A_std, B_std, final):
         key = (a.get("school_id"), a.get("province"), a.get("major_base"))
         a_plan = _plan_type(_raw(a.get("remark_struct")) + " " + _text(a.get("batch_name")))
         a_core = _text(a.get("remark_major_core"))
+        a_kind = _class_kind(_raw(a.get("remark_struct")))
+        a_subject = _text(a.get("subject"))
         a_mask = int(a.get("remark_mask") or 0) | int(a.get("major_name_mask") or 0)
         for bp, b in b_groups.get(key, []):
             b_plan = _plan_type(_raw(b.get("remark_struct")) + " " + _text(b.get("batch_name")))
             if a_plan and b_plan and a_plan != b_plan:
                 continue
+            b_subject = _text(b.get("subject"))
+            if a_subject and b_subject and a_subject != b_subject:
+                continue
             b_core = _text(b.get("remark_major_core"))
+            b_kind = _class_kind(_raw(b.get("remark_struct")))
+            if a_kind and b_kind and a_kind != b_kind:
+                continue
+            # A 没写班型时，不能去匹配明确写了基地/综合班的 B
+            if not a_kind and b_kind:
+                continue
             b_mask = int(b.get("remark_mask") or 0) | int(b.get("major_name_mask") or 0)
 
             score = 0
             if a_plan and b_plan and a_plan == b_plan:
+                score += 40
+            if a_subject and b_subject and a_subject == b_subject:
                 score += 8
+            if a_kind and b_kind and a_kind == b_kind:
+                score += 30
+            elif not a_kind and not b_kind:
+                score += 5
             if a_core == b_core:
                 score += 6
             shared = (a_mask & b_mask).bit_count()
@@ -101,6 +128,7 @@ def apply_second_pass(A_std, B_std, final):
                 "b_id": str(b["b_id"]),
                 "score": score,
                 "plan": a_plan or b_plan or "",
+                "kind": a_kind or b_kind or "",
             })
 
     if not candidates:
