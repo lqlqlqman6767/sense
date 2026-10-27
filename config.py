@@ -24,7 +24,7 @@ def resolve_path(p):
 
 
 INPUT_A = resolve_path("data/江苏招生计划.xlsx")
-INPUT_B = resolve_path("data/江苏已清洗.xlsx")
+INPUT_B = resolve_path("data/院校官网江苏数据.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -306,7 +306,7 @@ CONFLICT_FIELDS = ("layer", "subject", "major_group", "code")
 HARD_CONFLICT = {
     "layer": False,
     "subject": False,
-    "major_group": False,
+    "major_group": True,
     "code": False,
 }
 

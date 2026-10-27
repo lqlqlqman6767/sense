@@ -187,6 +187,20 @@ def norm_major_group(x):
     return s
 
 
+_GROUP_IN_NAME_RE = re.compile(r"(\d{1,4})\s*专业组")
+
+
+def group_from_name(x):
+    """从“宿迁学院03专业组（142603）”提取 03 这种专业组号。"""
+    s = norm_text(x)
+    if s is None:
+        return None
+    m = _GROUP_IN_NAME_RE.search(s)
+    if not m:
+        return None
+    return norm_major_group(m.group(1))
+
+
 def norm_number(x):
     """数值字段：数值单元格取其值；文本经 norm_text 后整串匹配
     ^[0-9]+(\\.[0-9]+)?$ 才转 float。0、NaN、非有限值、无法解析一律返回 None。"""
@@ -1066,6 +1080,12 @@ def normalize_b(B_kept, legal, verbose=True):
     raw_batch = _get_col(B_kept, cols["batch"])
     collect = vec_map(raw_batch, is_collect_batch)
     raw_group = _get_col(B_kept, cols["major_group"])
+    raw_group_name = (
+        _get_col(B_kept, "专业组名称") if "专业组名称" in B_kept.columns
+        else pd.Series([None] * n, dtype=object)
+    )
+    group_from_name_vec = vec_map(raw_group_name, group_from_name)
+    raw_group = raw_group.where(~raw_group.map(_is_empty), group_from_name_vec)
     raw_layer1 = _get_col(B_kept, cols["layer_primary"])
     raw_layer2 = _get_col(B_kept, cols["layer_secondary"])
     raw_remark_major = _get_col(B_kept, cols["remark_major"])
