@@ -52,7 +52,7 @@ JUDGMENT_COLUMNS = (
 A_OUTPUT_COLUMNS = (
     "生源地", "批次", "科类", "院校代码", "院校名称", "专业组代码",
     "专业组备注", "专业代码", "专业名称", "专业备注", "专业层次",
-    "专业性质", "编号", "match_status", "match_rule", "match_level_cn",
+    "专业性质", "计划人数", "编号", "match_status", "match_rule", "match_level_cn",
     "reason_desc", "risk",
 )
 FINAL_COLUMNS = (
@@ -311,6 +311,17 @@ def _a_number_by_b(outcome):
     return out
 
 
+def _a_plan_by_b(outcome):
+    """B_ID -> 对应 A 的“计划人数”（原招生计划表）。"""
+    a_plan = outcome.A_scope_raw["计划人数"].reset_index(drop=True)
+    out = {}
+    for row in outcome.final.itertuples(index=False):
+        if row.status != "MATCH" or row.bi is None:
+            continue
+        out[str(row.bi)] = a_plan.iloc[int(row.a_pos)]
+    return out
+
+
 def build_sheet_b(outcome):
     """BSHEET：B 全量原始列（空串 -> None）+ b_id + 匹配状态。不裁剪行。"""
     out = outcome.B_all_raw.reset_index(drop=True).copy()
@@ -333,6 +344,13 @@ def build_sheet_b(outcome):
     # B 关联 e_id 输出对应 A 的编号；未匹配为空
     b_to_a = _a_number_by_b(outcome)
     out["关联e_id"] = b_id.map(b_to_a)
+    # 原招生计划表（A）的计划人数，单独加到 B 输出
+    out["招生计划人数"] = b_id.map(_a_plan_by_b(outcome))
+    if "计划人数" in out.columns:
+        cols = list(out.columns)
+        cols.remove("招生计划人数")
+        cols.insert(cols.index("计划人数") + 1, "招生计划人数")
+        out = out[cols]
     out = out.drop(columns=[c for c in B_DROP_COLUMNS if c in out.columns])
     # B 原始专业组代码常为空，组号在“专业组/专业组名称”里；输出时补齐，便于核对
     if "专业组代码" in out.columns:

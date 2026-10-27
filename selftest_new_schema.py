@@ -47,20 +47,20 @@ def main():
     a, b, m = out["ASHEET"], out["BSHEET"], out["匹配表"]
     assert_cols(a.columns, ["生源地", "批次", "科类", "院校代码", "院校名称",
                             "专业组代码", "专业组备注", "专业代码", "专业名称",
-                            "专业备注", "专业层次", "专业性质", "编号",
+                            "专业备注", "专业层次", "专业性质", "计划人数", "编号",
                             "match_status", "match_rule", "match_level_cn",
                             "reason_desc", "risk"], "ASHEET")
     assert_cols(b.columns, ["院校", "省份", "科类", "批次", "专业组代码",
                             "专业代码", "专业名称", "专业备注", "层次",
-                            "关联e_id", "匹配状态"], "BSHEET")
+                            "关联e_id", "匹配状态", "计划人数", "招生计划人数"], "BSHEET")
     for c in ("人工修正", "整理状态", "来源类型", "首次抓取时间", "更新时间"):
         assert c not in b.columns, f"BSHEET 不应输出 {c}"
     assert_cols(m.columns, ["生源地", "批次", "科类", "院校代码", "院校名称",
                             "专业组代码", "专业组备注", "专业代码", "专业名称",
-                            "专业备注", "专业层次", "专业性质", "编号",
+                            "专业备注", "专业层次", "专业性质", "计划人数", "编号",
                             "match_status", "match_rule", "match_level_cn",
                             "reason_desc", "risk", "院校", "省份",
-                            "关联e_id"], "匹配表")
+                            "关联e_id", "招生计划人数"], "匹配表")
     assert not any(c.endswith("_A") or c.endswith("_B") for c in m.columns), \
         "匹配表不应再输出 _A/_B 重复列"
 
