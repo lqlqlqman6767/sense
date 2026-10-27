@@ -151,11 +151,11 @@ def _remark_struct_fields(A_std, B_std, a_pos, b_pos):
         hard[i] = bool(res["hard"])
         penalty[i] = int(res["penalty"])
         score[i] = int(res["score"])
-        if str(a_core[i]) == str(b_core[i]):
-            # 双空备注也算“精确同备注”，用于区分“空备注 A”和“有班型 A”
+        if a_core[i] and b_core[i] and str(a_core[i]) == str(b_core[i]):
+            # 仅非空备注精确相同才算强证据。
+            # 双空备注不能优先于有备注的 B，否则会绕过专业组/科类冲突。
+            score[i] += 6
             core_exact[i] = True
-            if a_core[i] and b_core[i]:
-                score[i] += 6
     return hard, penalty, score, core_exact
 
 
