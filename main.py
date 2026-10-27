@@ -37,6 +37,7 @@ from index import build_index
 from resolver import bulk_unmatched, resolve_candidates
 from review_fallback import apply_review_fallback
 from review_second import apply_second_pass
+from last_pair import apply_last_pair
 
 # 6 个阶段，按顺序（Req 12.5）
 STAGE_NAMES = ("标准化", "索引构建", "候选召回", "候选判断", "全局唯一检查", "赋分")
@@ -234,8 +235,10 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config):
         final, fallback_count = apply_review_fallback(
             final, A_std, B_std, A_raw=A_scope_raw, B_raw=B_kept)
         final, second_count = apply_second_pass(A_std, B_std, final)
+        final, last_count = apply_last_pair(A_std, B_std, final)
         print(f"[REVIEW补救] 弱匹配 {fallback_count} 条")
         print(f"[二次匹配] {second_count} 条")
+        print(f"[末位一对一] {last_count} 条")
     outcome.allocation_stats = alloc_stats
 
     with stage("赋分", len(A_std), seconds):
