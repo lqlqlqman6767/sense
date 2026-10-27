@@ -7,11 +7,26 @@ from collections import defaultdict
 import pandas as pd
 
 
+def _text(v):
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return ""
+    return str(v)
+
+
+def _known_conflict(a, b):
+    """批次/科类/专业组双方都有值且不同：末位一对一也不能覆盖。"""
+    for col in ("subject", "major_group", "batch_name_std"):
+        av, bv = _text(a.get(col)), _text(b.get(col))
+        if av and bv and av != bv:
+            return True
+    return False
+
+
 def apply_last_pair(A_std, B_std, final):
     """只处理 REVIEW A + 未使用 B；同组严格 1:1 才配对。
 
     用于已经没有任何其它候选、只剩一条 A 和一条 B 的情况。
-    科类/专业组冲突仍然保留风险，但不让两条唯一数据都悬空。
+    批次/科类/专业组明确冲突时仍不覆盖。
     """
     out = final.copy()
     used_b = set(out.loc[out["status"].eq("MATCH"), "bi"].dropna().astype(str))
@@ -38,7 +53,11 @@ def apply_last_pair(A_std, B_std, final):
     for key, aps in a_by_key.items():
         bs = b_by_key.get(key, [])
         if len(aps) == 1 and len(bs) == 1:
-            assignments.append((aps[0], bs[0][0], bs[0][1]))
+            ap, bp, b = aps[0], bs[0][0], bs[0][1]
+            a = A_std.iloc[ap]
+            if _known_conflict(a, b):
+                continue
+            assignments.append((ap, bp, b))
 
     if not assignments:
         return out, 0

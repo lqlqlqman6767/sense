@@ -23,8 +23,8 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/江苏招生计划.xlsx")
-INPUT_B = resolve_path("data/院校官网江苏数据.xlsx")
+INPUT_A = resolve_path("data/福建招生计划.xlsx")
+INPUT_B = resolve_path("data/院校官网福建数据.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -306,7 +306,7 @@ CONFLICT_FIELDS = ("layer", "subject", "major_group", "code")
 # 当前四个字段默认都不是硬冲突；需要在 config 中显式改 True 才淘汰。
 HARD_CONFLICT = {
     "layer": False,
-    "subject": False,
+    "subject": True,
     "major_group": True,
     "code": False,
 }

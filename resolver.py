@@ -188,12 +188,16 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     hard = np.zeros(len(a_pos), dtype=bool)
     for name in hard_fields:
         hard |= states[name] == CONFLICT
+    # 批次双方都有值且成分冲突：直接不能匹配
+    hard |= states["batch"] == CONFLICT
     hard |= states["remark_struct_hard"]
 
     conflicts = np.empty(len(a_pos), dtype=object)
     conflicts[:] = None
     for i in np.flatnonzero(hard):
         names = [name for name in hard_fields if states[name][i] == CONFLICT]
+        if states["batch"][i] == CONFLICT:
+            names.append("batch")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
         conflicts[i] = tuple(names)
