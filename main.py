@@ -331,6 +331,14 @@ def build_sheet_b(outcome):
     b_to_a = _a_number_by_b(outcome)
     out["关联e_id"] = b_id.map(b_to_a)
     out = out.drop(columns=[c for c in B_DROP_COLUMNS if c in out.columns])
+    # B 原始专业组代码常为空，组号在“专业组/专业组名称”里；输出时补齐，便于核对
+    if "专业组代码" in out.columns:
+        group_name_col = "专业组名称" if "专业组名称" in out.columns else "专业组"
+        if group_name_col in out.columns:
+            fallback = out[group_name_col].map(normalizer.group_from_name)
+            out["专业组代码"] = out["专业组代码"].where(
+                out["专业组代码"].notna(), fallback
+            )
     out["院校"] = out["院校"].map(normalizer.norm_school)
     return out
 
