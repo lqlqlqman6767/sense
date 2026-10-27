@@ -375,6 +375,21 @@ def decide_for_a(a_pos, a_row, sl):
         if len(exact):
             valid = exact
 
+    # 科类双方都明确且不同：不能直接判 MATCH，保留 REVIEW。
+    # 只在没有“科类不冲突”的候选时触发；科类缺失仍按 UNKNOWN 处理。
+    subject = np.asarray(sl["subject"])
+    subject_ok = valid[subject[valid] != CONFLICT]
+    if len(valid) and len(subject_ok) == 0:
+        tied = sorted(sl["b_id"][i] for i in valid)
+        return ResolveResult(
+            a_pos=int(a_pos), a_row=int(a_row), status="REVIEW",
+            bi=None, rule=None, level=None, evidence=None, field_states=None,
+            risk=(), reason="U02", priority=(),
+            diagnostics=Diagnostics(tied=tuple(tied)),
+        )
+    if len(subject_ok):
+        valid = subject_ok
+
     if len(valid) == 0:
         # U04：全部候选硬冲突
         conflicts = sorted(
