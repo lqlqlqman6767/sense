@@ -144,6 +144,9 @@ def split_major_name(x):
     fragments = tuple(f for f in fragments if not _is_empty(f))
     if _is_empty(base):
         base = s
+    # B 部分记录在专业名后额外带“专业”，例如“工商管理专业”
+    if len(base) > 2 and base.endswith("专业"):
+        base = base[:-2]
     return base, fragments
 
 
