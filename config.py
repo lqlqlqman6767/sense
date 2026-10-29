@@ -23,8 +23,8 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/福建招生计划.xlsx")
-INPUT_B = resolve_path("data/院校官网福建数据.xlsx")
+INPUT_A = resolve_path("data/内蒙古招生计划.xlsx")
+INPUT_B = resolve_path("data/院校官网内蒙古数据.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -207,6 +207,8 @@ BATCH_NAME_TEMPLATE = "{prefix}{early}{order}批{segment}段"
 BATCH_ALIAS = {
     ("*", "本科普通批"): "本科批",
     ("*", "普通本科批"): "本科批",
+    ("*", "普通批"): "本科批",
+    ("*", "普通类"): "本科批",
     ("*", "本科批-蒙授"): "本科批",
     ("*", "专科普通批"): "专科批",
     ("*", "高职高专普通批"): "专科批",

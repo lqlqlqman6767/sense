@@ -23,8 +23,8 @@ MATCH = 1
 UNKNOWN = 0
 CONFLICT = -1
 
-# 标准批次参与比较的三个成分（层次成分与批次备注不参与）
-BATCH_COMPONENTS = ("early", "segment", "batch_order")
+# 标准批次参与比较的四个成分：本科/专科、提前、段、批序
+BATCH_COMPONENTS = ("layer", "early", "segment", "batch_order")
 
 
 def hard_state_fields():

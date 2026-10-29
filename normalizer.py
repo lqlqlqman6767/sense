@@ -742,6 +742,9 @@ def _batch_chain_core(province, name, legal):
     """
     body, fragments = clean_batch(name, province)
     layer, early, segment, order = extract_components(body)
+    # 普通类(提前批) 的“提前批”在括号碎片里，不能丢掉
+    if any("提前" in str(f) for f in fragments):
+        early = EARLY_YES
     name_std = compose_batch_name((layer, early, segment, order))
     check = batch_check(name, name_std, province, legal)
     return (body, fragments, layer, early, segment, order, name_std, check,
