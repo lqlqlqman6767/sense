@@ -715,14 +715,14 @@ EXAMPLE_LIMIT = 20
 A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
-    "batch_order", "batch_name_std", "batch_check", "layer", "major_group", "remark_mask",
+    "batch_order", "batch_name_std", "batch_check", "layer", "plan_type", "major_group", "remark_mask",
     "major_name_mask", "collect", "remark_struct", "remark_major_core",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
+    "plan_type", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
     "remark_major_core",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
@@ -1139,6 +1139,13 @@ def normalize_b(B_kept, legal, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.B_REMARK_SOURCES)
     )
+    plan_text_b = (
+        raw_remark_plan.fillna("").astype(str) + " " +
+        raw_batch.fillna("").astype(str) + " " +
+        raw_remark_major.fillna("").astype(str) + " " +
+        raw_group_name.fillna("").astype(str)
+    )
+    plan_type = vec_map(plan_text_b, remark_parser.plan_type_text)
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     if "b_id" in B_kept.columns:
@@ -1158,6 +1165,7 @@ def normalize_b(B_kept, legal, verbose=True):
         "early": early, "segment": segment, "batch_order": order,
         "batch_name_std": name_std, "batch_check": check,
         "layer": pd.Series(layer, dtype=object),
+        "plan_type": plan_type,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
@@ -1226,6 +1234,11 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     raw_remark_plan = _get_col(A_scope_raw, cols["remark_plan"])
     raw_remark_direction = _get_col(A_scope_raw, cols["remark_direction"])
     raw_remark_group = _get_col(A_scope_raw, cols["remark_group"])
+    raw_professional_nature = (
+        _get_col(A_scope_raw, "专业性质")
+        if "专业性质" in A_scope_raw.columns
+        else pd.Series([None] * n, dtype=object)
+    )
 
     school = vec_map(raw_school, norm_school)
     province = vec_map(raw_province, norm_province)
@@ -1262,6 +1275,13 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.A_REMARK_SOURCES)
     )
+    plan_text_a = (
+        raw_professional_nature.fillna("").astype(str) + " " +
+        raw_batch_type.fillna("").astype(str) + " " +
+        raw_remark_major.fillna("").astype(str) + " " +
+        raw_remark_group.fillna("").astype(str)
+    )
+    plan_type = vec_map(plan_text_a, remark_parser.plan_type_text)
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     A_std = pd.DataFrame({
@@ -1274,6 +1294,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
         "batch_layer": layer, "early": early, "segment": segment, "batch_order": order,
         "batch_name_std": name_std, "batch_check": check,
         "layer": layer,                       # A 的标准层次即批次层次成分（Req 3.6）
+        "plan_type": plan_type,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,

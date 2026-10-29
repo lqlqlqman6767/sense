@@ -177,6 +177,9 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         col = _STATE_COLUMN[name]
         states[name] = _tri(_take(A_std, col, a_pos), _take(B_std, col, b_pos))
     states["batch"] = _batch_state(A_std, B_std, a_pos, b_pos)
+    states["plan_type"] = _tri(
+        _take(A_std, "plan_type", a_pos), _take(B_std, "plan_type", b_pos)
+    )
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
@@ -190,6 +193,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         hard |= states[name] == CONFLICT
     # 批次双方都有值且成分冲突：直接不能匹配
     hard |= states["batch"] == CONFLICT
+    # 计划类型双方都明确且不同：直接不能匹配
+    hard |= states["plan_type"] == CONFLICT
     hard |= states["remark_struct_hard"]
 
     conflicts = np.empty(len(a_pos), dtype=object)
@@ -198,6 +203,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         names = [name for name in hard_fields if states[name][i] == CONFLICT]
         if states["batch"][i] == CONFLICT:
             names.append("batch")
+        if states["plan_type"][i] == CONFLICT:
+            names.append("plan_type")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
         conflicts[i] = tuple(names)
@@ -246,8 +253,10 @@ def encode_keys(states):
         - 8 * states["remark_struct_score"].astype(np.int64)
     )
     penalty = np.maximum(penalty, 0)
-    rank_code = (key_code.astype(np.int64) * 4096 +
-                 (4095 - np.minimum(penalty, 4095))).astype(np.int32)
+    # 先按备注关键词/结构化证据，再用 key_code 消歧：
+    # 关键词命中优先于专业代码、专业组等次级字段。
+    rank_code = ((4095 - np.minimum(penalty, 4095)).astype(np.int64) * 4096 +
+                 key_code.astype(np.int64)).astype(np.int32)
 
     # 核心证据 (code, subject, major_group)
     core = rule_engine.core_rule_vec(k4.astype(bool), k2.astype(bool), k3.astype(bool))
@@ -432,9 +441,11 @@ def decide_for_a(a_pos, a_row, sl):
                 nxt = groups[gi + 1]
                 remark_better = sl["remark"][i] > min(sl["remark"][j] for j in nxt)
                 batch_better = sl["batch"][i] > min(sl["batch"][j] for j in nxt)
-                assert remark_better or batch_better, "键 5–7 分出优劣时必有软字段更优"
-                rule = rule_engine.soft_rule(remark_better, batch_better)
-                entries.append(_make_entry(sl, i, rule, weak_bit))
+                if remark_better or batch_better:
+                    rule = rule_engine.soft_rule(remark_better, batch_better)
+                    entries.append(_make_entry(sl, i, rule, weak_bit))
+                else:
+                    entries.append(_make_entry(sl, i, str(sl["core_rule"][i])))
             else:
                 entries.append(_make_entry(sl, i, str(sl["core_rule"][i])))
         priority.append(tuple(entries))

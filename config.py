@@ -368,6 +368,7 @@ FIELD_LABELS = {
     "code": "专业代码",
     "remark": "备注",
     "batch": "标准批次",
+    "plan_type": "计划类型",
     "school_id": "院校ID",
     "province": "省份",
     "major_name": "专业名称",

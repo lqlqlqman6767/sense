@@ -85,6 +85,33 @@ def core_text(raw):
     return _core_text("" if raw is None else str(raw))
 
 
+def plan_type_text(raw):
+    """提取互斥计划类型：国家专项/地方专项/民族班/公费师范/普通类等。"""
+    s = _norm(raw)
+    if not s:
+        return None
+    details = (
+        ("国家专项", "国家专项"),
+        ("地方专项", "地方专项"),
+        ("高校专项", "高校专项"),
+        ("苏区专项", "苏区专项"),
+        ("乡村振兴专项", "乡村振兴专项"),
+        ("自治区专项", "自治区专项"),
+        ("民族班", "民族班"),
+        ("公费师范", "公费师范"),
+        ("优师专项", "优师专项"),
+        ("免费医学", "免费医学"),
+        ("中外合作", "中外合作"),
+        ("普通类", "普通类"),
+        ("普通批", "普通类"),
+        ("本科批", "普通类"),
+    )
+    for word, value in details:
+        if word in s:
+            return value
+    return None
+
+
 def _split_top(s, delimiters=",，、;；"):
     """按括号外的分隔符切分，保留嵌套括号内容。"""
     out = []
