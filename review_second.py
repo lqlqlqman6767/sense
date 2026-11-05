@@ -23,28 +23,6 @@ def _text(v):
     return str(v)
 
 
-def _plan_type(text):
-    s = _text(text)
-    for word, value in (
-        ("国家专项", "国家专项"),
-        ("地方专项", "地方专项"),
-        ("高校专项", "高校专项"),
-        ("自治区专项", "自治区专项"),
-        ("苏区专项", "苏区专项"),
-        ("乡村振兴专项", "乡村振兴专项"),
-    ):
-        if word in s:
-            return value
-    if "民族班" in s:
-        return "民族班"
-    if "普通类" in s or "普通批" in s or "本科普通批" in s or "本科批" in s:
-        return "普通类"
-    m = re.search(r"面向([^，,；;()（）]{2,16}?)(?:招生|就业)", s)
-    if m:
-        return "面向" + m.group(1)
-    return None
-
-
 def _raw(struct):
     if isinstance(struct, dict):
         return _text(struct.get("raw"))
@@ -83,15 +61,11 @@ def apply_second_pass(A_std, B_std, final):
         ap = int(ar["a_pos"])
         a = A_std.iloc[ap]
         key = (a.get("school_id"), a.get("province"), a.get("major_base"))
-        a_plan = _plan_type(_raw(a.get("remark_struct")) + " " + _text(a.get("batch_name")))
         a_core = _text(a.get("remark_major_core"))
         a_kind = _class_kind(_raw(a.get("remark_struct")))
         a_subject = _text(a.get("subject"))
         a_mask = int(a.get("remark_mask") or 0) | int(a.get("major_name_mask") or 0)
         for bp, b in b_groups.get(key, []):
-            b_plan = _plan_type(_raw(b.get("remark_struct")) + " " + _text(b.get("batch_name")))
-            if a_plan and b_plan and a_plan != b_plan:
-                continue
             b_subject = _text(b.get("subject"))
             if a_subject and b_subject and a_subject != b_subject:
                 continue
@@ -105,8 +79,6 @@ def apply_second_pass(A_std, B_std, final):
             b_mask = int(b.get("remark_mask") or 0) | int(b.get("major_name_mask") or 0)
 
             score = 0
-            if a_plan and b_plan and a_plan == b_plan:
-                score += 40
             if a_subject and b_subject and a_subject == b_subject:
                 score += 8
             if a_kind and b_kind and a_kind == b_kind:
@@ -127,7 +99,6 @@ def apply_second_pass(A_std, B_std, final):
                 "b_pos": int(bp),
                 "b_id": str(b["b_id"]),
                 "score": score,
-                "plan": a_plan or b_plan or "",
                 "kind": a_kind or b_kind or "",
             })
 

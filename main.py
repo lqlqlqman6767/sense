@@ -30,6 +30,7 @@ import pandas as pd
 import config
 import loader
 import normalizer
+import plan_tags
 from assign import assign_scores
 from candidate import build_candidates
 from errors import MatchingError, OutputWriteError
@@ -53,7 +54,7 @@ JUDGMENT_COLUMNS = (
 A_OUTPUT_COLUMNS = (
     "生源地", "批次", "科类", "院校代码", "院校名称", "专业组代码",
     "专业组备注", "专业代码", "专业名称", "专业备注", "专业层次",
-    "专业性质", "计划人数", "编号", "match_status", "match_rule", "match_level_cn",
+    "专业性质", "A计划标签", "计划人数", "编号", "match_status", "match_rule", "match_level_cn",
     "reason_desc", "risk",
 )
 FINAL_COLUMNS = (
@@ -118,6 +119,8 @@ class MatchOutcome:
     sheet_a: Optional[pd.DataFrame] = None
     sheet_b: Optional[pd.DataFrame] = None
     sheet_match: Optional[pd.DataFrame] = None
+    A_plan_text: Optional[pd.Series] = None
+    B_plan_text_by_id: dict = field(default_factory=dict)
     b_filter_report: object = None
     normalize_reports: dict = field(default_factory=dict)
     scope_report: object = None
@@ -198,21 +201,24 @@ def _unmatched_remark_counts(b_report):
     return counts
 
 
-def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config):
+def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
     """纯内存匹配流程：不做文件 I/O，返回 MatchOutcome。"""
     seconds = {}
     outcome = MatchOutcome(A_raw_rows=len(A_raw), stage_seconds=seconds)
 
     with stage("标准化", None, seconds) as st:
         legal = normalizer.build_province_legal_sets(a_batch, prov_list)
-        B_std, b_report = normalizer.normalize_b(B_kept, legal)
+        B_std, b_report = normalizer.normalize_b(B_kept, legal, plan_dict=plan_dict)
         keys = normalizer.scope_keys(B_std)
         A_scope_raw, scope_report = normalizer.split_scope(A_raw, keys)
-        A_std, a_report = normalizer.normalize_a(A_scope_raw, a_batch, legal, scope_report)
+        A_std, a_report = normalizer.normalize_a(A_scope_raw, a_batch, legal, scope_report,
+                                                 plan_dict=plan_dict)
         st.rows = len(A_std)
     outcome.A_scope_raw = A_scope_raw
     outcome.scope_report = scope_report
     outcome.normalize_reports = {"A": a_report, "B": b_report}
+    outcome.A_plan_text = A_std["plan_text"].reset_index(drop=True)
+    outcome.B_plan_text_by_id = dict(zip(B_std["b_id"], B_std["plan_text"]))
     outcome.b_remark_raw_counts = _unmatched_remark_counts(b_report)
 
     required = ["school_id", "province", "major_name"]
@@ -295,6 +301,7 @@ def build_sheet_a(outcome):
     judgment = _judgment_frame(outcome.final)
     for col in JUDGMENT_COLUMNS:
         out[col] = judgment[col]
+    out["A计划标签"] = outcome.A_plan_text.to_numpy() if outcome.A_plan_text is not None else None
     out = out.reindex(columns=list(A_OUTPUT_COLUMNS))
     out["院校名称"] = out["院校名称"].map(normalizer.norm_school)
     return out
@@ -342,6 +349,9 @@ def build_sheet_b(outcome):
     filtered_label = "未参与匹配(" + filter_reason + ")"
     status = status.where(~is_filtered, filtered_label)
     out["匹配状态"] = status
+    plan_values = b_id.map(outcome.B_plan_text_by_id)
+    plan_values = plan_values.where(~status.astype(str).str.startswith("未参与匹配"), None)
+    out.insert(out.columns.get_loc("匹配状态"), "B计划标签", plan_values)
     # B 关联 e_id 输出对应 A 的编号；未匹配为空
     b_to_a = _a_number_by_b(outcome)
     out["关联e_id"] = b_id.map(b_to_a)
@@ -622,6 +632,7 @@ def main(argv=()):
     args = parse_args(argv)
     paths = resolve_run_paths(args)
     config.validate_config()
+    plan_dict = plan_tags.load_plan_tag_dict()
 
     a_batch = loader.read_a_batch_table(config.A_BATCH_TABLE)
     prov_list = loader.read_province_batch_list(config.PROVINCE_BATCH_LIST, config.PROVINCE_BATCH_SHEET)
@@ -637,7 +648,7 @@ def main(argv=()):
     loader.check_columns(A_raw, config.A_COLUMNS, "A")
     A_raw = loader.add_a_derived_columns(A_raw)
 
-    outcome = run_matching(A_raw, B_kept, a_batch, prov_list, config)
+    outcome = run_matching(A_raw, B_kept, a_batch, prov_list, config, plan_dict=plan_dict)
     outcome.b_filter_report = b_filter_report
     outcome.B_all_raw = B_all_raw
     outcome.b_filter_reasons = b_filter_reasons

@@ -10,13 +10,6 @@ MATCH = 1
 UNKNOWN = 0
 CONFLICT = -1
 
-# 只有这些“身份型”项目才允许做硬冲突；实验班/专项等可能是附加属性
-STRONG_PROJECTS = {
-    "公费农科生", "公费师范生", "优师", "中外合作",
-    "国际本科学术互认课程", "定向培养", "分段培养", "订单培养",
-    "预科班", "民族班", "双学士学位",
-}
-
 
 def _sig(v):
     return "" if v is None else str(v)
@@ -49,42 +42,7 @@ def compare_remark_struct(a, b):
     score = 0
     hard = False
 
-    # 1. 项目/培养类型：关键属性；支持一个备注多个项目
-    aps = set(a.get("projects") or ([a.get("project")] if a.get("project") else []))
-    bps = set(b.get("projects") or ([b.get("project")] if b.get("project") else []))
-    adetail = _sig(a.get("project_detail"))
-    bdetail = _sig(b.get("project_detail"))
-    if adetail and bdetail:
-        if adetail == bdetail:
-            states["project"] = MATCH
-            matched.append("project")
-            score += 3
-        else:
-            states["project"] = CONFLICT
-            conflicting.append("project_detail")
-            hard = True
-    elif aps and bps:
-        if aps & bps:
-            states["project"] = MATCH
-            matched.append("project")
-            score += 3
-        elif (aps & STRONG_PROJECTS) and (bps & STRONG_PROJECTS):
-            states["project"] = CONFLICT
-            conflicting.append("project")
-            hard = True
-        else:
-            # 实验班/专项/基地班等可能只是附加属性，不能硬淘汰
-            states["project"] = UNKNOWN
-            unknown.append("project")
-            penalty += 1
-    else:
-        states["project"] = UNKNOWN
-        unknown.append("project")
-        if aps and not bps:
-            # A 有明确项目、B 没写：B 可能是更粗粒度记录，不能当完全一致
-            penalty += 2
-        elif bps and not aps:
-            penalty += 1
+    # 项目/培养类型已由计划标签接管；此处不再比较 project/project_detail。
 
     # 2. 定向就业地区：关键属性
     ac, bc = _sig(a.get("employment_city")), _sig(b.get("employment_city"))

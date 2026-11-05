@@ -23,6 +23,44 @@ MATCH = 1
 UNKNOWN = 0
 CONFLICT = -1
 
+# 阶段 1 排序字段：(名称, 位宽)。修改顺序只改这里。
+RANK_FIELD_ORDER = (
+    ("early_pref", 1),
+    ("P", 12),
+    ("plan_score", 2),
+    ("key_code", 8),
+    ("gender_match", 1),
+    ("weak_free", 1),
+)
+
+
+def compose_rank(**fields):
+    first = next(iter(fields.values()))
+    out = np.zeros(len(first), dtype=np.int64)
+    for name, bits in RANK_FIELD_ORDER:
+        v = np.asarray(fields[name], dtype=np.int64)
+        assert (v >= 0).all() and (v < (1 << bits)).all(), name
+        out = (out << bits) | v
+    return out
+
+
+def legacy_rank_code(states):
+    k1 = (states["layer"] == MATCH).astype(np.int64)
+    k2 = (states["subject"] == MATCH).astype(np.int64)
+    k3 = (states["major_group"] == MATCH).astype(np.int64)
+    k4 = (states["code"] == MATCH).astype(np.int64)
+    c5 = (states["remark"] == CONFLICT).astype(np.int64) + (states["batch"] == CONFLICT).astype(np.int64)
+    k6 = (states["remark"] == MATCH).astype(np.int64)
+    k7 = (states["batch"] == MATCH).astype(np.int64)
+    key = 12 * (8 * k1 + 4 * k2 + 2 * k3 + k4) + 4 * (2 - c5) + 2 * k6 + k7
+    penalty = (
+        states["major_tag_penalty"].astype(np.int64)
+        + 4 * states["remark_struct_penalty"].astype(np.int64)
+        - 8 * states["remark_struct_score"].astype(np.int64)
+    )
+    penalty = np.maximum(penalty, 0)
+    return ((4095 - np.minimum(penalty, 4095)).astype(np.int64) * 4096 + key).astype(np.int64)
+
 # 标准批次参与比较的四个成分：本科/专科、提前、段、批序
 BATCH_COMPONENTS = ("layer", "early", "segment", "batch_order")
 
@@ -177,9 +215,17 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         col = _STATE_COLUMN[name]
         states[name] = _tri(_take(A_std, col, a_pos), _take(B_std, col, b_pos))
     states["batch"] = _batch_state(A_std, B_std, a_pos, b_pos)
-    states["plan_type"] = _tri(
-        _take(A_std, "plan_type", a_pos), _take(B_std, "plan_type", b_pos)
-    )
+    pa = _take(A_std, "plan_mask", a_pos) if "plan_mask" in A_std.columns else np.zeros(len(a_pos), dtype=np.int64)
+    pb = _take(B_std, "plan_mask", b_pos) if "plan_mask" in B_std.columns else np.zeros(len(b_pos), dtype=np.int64)
+    pa = pa.astype(np.int64)
+    pb = pb.astype(np.int64)
+    a_has, b_has = pa != 0, pb != 0
+    both = a_has & b_has
+    common = both & ((pa & pb) != 0)
+    states["plan_tag"] = np.where(both, np.where(common, MATCH, CONFLICT), UNKNOWN).astype(np.int8)
+    states["plan_score"] = np.where(both & common, 2, np.where(~a_has & ~b_has, 1, 0)).astype(np.int64)
+    states["plan_only_a"] = a_has & ~b_has
+    states["plan_only_b"] = ~a_has & b_has
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
@@ -193,8 +239,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         hard |= states[name] == CONFLICT
     # 批次双方都有值且成分冲突：直接不能匹配
     hard |= states["batch"] == CONFLICT
-    # 计划类型双方都明确且不同：直接不能匹配
-    hard |= states["plan_type"] == CONFLICT
+    # 计划标签双方都明确且不同：直接不能匹配
+    hard |= states["plan_tag"] == CONFLICT
     hard |= states["remark_struct_hard"]
 
     conflicts = np.empty(len(a_pos), dtype=object)
@@ -203,8 +249,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         names = [name for name in hard_fields if states[name][i] == CONFLICT]
         if states["batch"][i] == CONFLICT:
             names.append("batch")
-        if states["plan_type"][i] == CONFLICT:
-            names.append("plan_type")
+        if states["plan_tag"][i] == CONFLICT:
+            names.append("plan_tag")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
         conflicts[i] = tuple(names)
@@ -253,10 +299,18 @@ def encode_keys(states):
         - 8 * states["remark_struct_score"].astype(np.int64)
     )
     penalty = np.maximum(penalty, 0)
-    # 先按备注关键词/结构化证据，再用 key_code 消歧：
-    # 关键词命中优先于专业代码、专业组等次级字段。
-    rank_code = ((4095 - np.minimum(penalty, 4095)).astype(np.int64) * 4096 +
-                 key_code.astype(np.int64)).astype(np.int32)
+    assert key_code.max(initial=0) < 256
+    plan_score = states.get("plan_score")
+    if plan_score is None:
+        plan_score = np.zeros(len(key_code), dtype=np.int64)
+    rank_code = compose_rank(
+        early_pref=np.zeros(len(key_code), dtype=np.int64),
+        P=(4095 - np.minimum(penalty, 4095)).astype(np.int64),
+        plan_score=plan_score.astype(np.int64),
+        key_code=key_code.astype(np.int64),
+        gender_match=np.zeros(len(key_code), dtype=np.int64),
+        weak_free=np.ones(len(key_code), dtype=np.int64),
+    )
 
     # 核心证据 (code, subject, major_group)
     core = rule_engine.core_rule_vec(k4.astype(bool), k2.astype(bool), k3.astype(bool))
@@ -537,7 +591,7 @@ def bulk_unmatched(A_std, cs):
 
 _RESOLVE_ONE_DEFAULTS = (
     "layer", "subject", "major_group", "major_code",
-    "early", "segment", "batch_order", "plan_type",
+    "early", "segment", "batch_order", "plan_mask",
 )
 
 
@@ -565,6 +619,7 @@ def resolve_one(a, candidates):
 
     def frame(rows):
         data = {k: [r.get(k) for r in rows] for k in _RESOLVE_ONE_DEFAULTS}
+        data["plan_mask"] = [int(r.get("plan_mask", 0)) for r in rows]
         data["remark_mask"] = [int(r.get("remark_mask", 0)) for r in rows]
         data["major_name_mask"] = [int(r.get("major_name_mask", 0)) for r in rows]
         return pd.DataFrame(data, dtype=object)

@@ -33,6 +33,14 @@ def norm_text(x):
     return s
 
 
+_QUOTE_TABLE = {ord(c): None for c in config.QUOTE_CHARS}
+
+
+def strip_quotes(s):
+    """删除匹配用引号；不修改原始输出。"""
+    return s.translate(_QUOTE_TABLE) if isinstance(s, str) else s
+
+
 def norm_code(x):
     """norm_text 后，仅当整串匹配 ^[0-9]+\\.0$ 时去掉末尾 ".0"；不补、不删前导零。"""
     s = norm_text(x)
@@ -715,14 +723,14 @@ EXAMPLE_LIMIT = 20
 A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
-    "batch_order", "batch_name_std", "batch_check", "layer", "plan_type", "major_group", "remark_mask",
+    "batch_order", "batch_name_std", "batch_check", "layer", "plan_mask", "plan_text", "major_group", "remark_mask",
     "major_name_mask", "collect", "remark_struct", "remark_major_core",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "plan_type", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
+    "plan_mask", "plan_text", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
     "remark_major_core",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
@@ -934,6 +942,9 @@ class NormalizeReport:
     remark_hits: Counter = field(default_factory=Counter)           # 仅 B
     # 专业名称括号片段 -> (片段原文, 是否命中标签) 的计数；A/B 都填
     major_name_hits: Counter = field(default_factory=Counter)
+    plan_missing_sources: tuple = ()
+    plan_unknown_provinces: tuple = ()
+    plan_alias_hits: object = None
 
     def format_lines(self):
         lines = [f"[标准化诊断] 表={self.table} | 参与标准化行数={self.rows}"]
@@ -1068,7 +1079,7 @@ def _remark_source_hits(raw_cols, fragments_col=None, body_col=None):
     return hits
 
 
-def normalize_b(B_kept, legal, verbose=True):
+def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
     """B 表标准化，返回 (B_std, NormalizeReport)。不修改 B_kept。
 
     B_std 列见 ``B_STD_COLUMNS``（design.md Data Models）。``legal`` 为 ``build_province_legal_sets`` 的结果。
@@ -1139,13 +1150,15 @@ def normalize_b(B_kept, legal, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.B_REMARK_SOURCES)
     )
-    plan_text_b = (
-        raw_remark_plan.fillna("").astype(str) + " " +
-        raw_batch.fillna("").astype(str) + " " +
-        raw_remark_major.fillna("").astype(str) + " " +
-        raw_group_name.fillna("").astype(str)
-    )
-    plan_type = vec_map(plan_text_b, remark_parser.plan_type_text)
+    if plan_dict is None:
+        plan_mask = np.zeros(n, dtype=np.int64)
+        plan_text = np.array([None] * n, dtype=object)
+        plan_result = None
+    else:
+        plan_result = plan_dict.compute(
+            B_kept, province, ("major_name", "remark_major", "remark_plan", "batch", "专业组名称"), "B")
+        plan_mask = plan_result.mask
+        plan_text = plan_result.text
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     if "b_id" in B_kept.columns:
@@ -1165,7 +1178,8 @@ def normalize_b(B_kept, legal, verbose=True):
         "early": early, "segment": segment, "batch_order": order,
         "batch_name_std": name_std, "batch_check": check,
         "layer": pd.Series(layer, dtype=object),
-        "plan_type": plan_type,
+        "plan_mask": plan_mask,
+        "plan_text": plan_text,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
@@ -1202,6 +1216,10 @@ def normalize_b(B_kept, legal, verbose=True):
         remark_hits=_b_remark_hits([raw_remark_major, raw_remark_plan], merged),
         major_name_hits=_major_name_hits(major_fragments),
     )
+    if plan_result is not None:
+        report.plan_missing_sources = plan_result.missing_sources
+        report.plan_unknown_provinces = plan_result.unknown_provinces
+        report.plan_alias_hits = plan_result.alias_ids
     if verbose:
         report.print()
     return B_std, report
@@ -1209,7 +1227,7 @@ def normalize_b(B_kept, legal, verbose=True):
 
 # ---- A ----
 
-def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
+def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, plan_dict=None):
     """A_scope 标准化，返回 (A_std, NormalizeReport)。不修改 A_scope_raw（行数、顺序、列与值都不变）。
 
     标准列写入独立的 ``A_std``（列见 ``A_STD_COLUMNS``），按位置与 A_scope_raw 一一对应，``a_row``
@@ -1275,13 +1293,17 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
     remark_struct = _parse_remark_column(
         _join_remark_sources(text_sources, config.A_REMARK_SOURCES)
     )
-    plan_text_a = (
-        raw_professional_nature.fillna("").astype(str) + " " +
-        raw_batch_type.fillna("").astype(str) + " " +
-        raw_remark_major.fillna("").astype(str) + " " +
-        raw_remark_group.fillna("").astype(str)
-    )
-    plan_type = vec_map(plan_text_a, remark_parser.plan_type_text)
+    plan_result = None
+    if plan_dict is None:
+        plan_mask = np.zeros(n, dtype=np.int64)
+        plan_text = np.array([None] * n, dtype=object)
+    else:
+        plan_result = plan_dict.compute(
+            A_scope_raw, province,
+            ("major_name", "remark_major", "remark_group", "remark_direction", "batch",
+             "分类", "院校方向", "民族要求", "生源类型", "政治面貌"), "A")
+        plan_mask = plan_result.mask
+        plan_text = plan_result.text
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     A_std = pd.DataFrame({
@@ -1294,7 +1316,8 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
         "batch_layer": layer, "early": early, "segment": segment, "batch_order": order,
         "batch_name_std": name_std, "batch_check": check,
         "layer": layer,                       # A 的标准层次即批次层次成分（Req 3.6）
-        "plan_type": plan_type,
+        "plan_mask": plan_mask,
+        "plan_text": plan_text,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
@@ -1337,6 +1360,10 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True):
             [raw_remark_major, raw_remark_plan, raw_remark_direction, raw_remark_group],
             fragments),
     )
+    if plan_result is not None:
+        report.plan_missing_sources = plan_result.missing_sources
+        report.plan_unknown_provinces = plan_result.unknown_provinces
+        report.plan_alias_hits = plan_result.alias_ids
     if verbose:
         report.print()
     return A_std, report

@@ -257,6 +257,8 @@ SCHOOL_NAME_MAP = load_school_name_map()
 
 REMARK_TAGS_FILE = resolve_path(os.environ.get("REMARK_TAGS_FILE", "remark_tags.json"))
 REMARK_SEPARATOR = "|"
+PLAN_TAG_FILE = resolve_path(os.environ.get("PLAN_TAG_FILE", "data/Detail-sort.xlsx"))
+QUOTE_CHARS = ('"', "'", "\u201c", "\u201d", "\u2018", "\u2019", "\u300c", "\u300d")
 
 
 def load_remark_tags(path=REMARK_TAGS_FILE):
@@ -384,7 +386,7 @@ FIELD_LABELS = {
     "code": "专业代码",
     "remark": "备注",
     "batch": "标准批次",
-    "plan_type": "计划类型",
+    "plan_tag": "计划标签",
     "school_id": "院校ID",
     "province": "省份",
     "major_name": "专业名称",
