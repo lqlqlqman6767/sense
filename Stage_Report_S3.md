@@ -122,3 +122,47 @@ test_vec_map::test_property_vec_map_equals_scalar
 ```
 
 下一步继续弱冲突和韩山验收。
+
+---
+
+## 7. 补充：组检查与韩山运行
+
+工具：
+
+```text
+tools/check_remark_groups.py
+```
+
+结果：
+
+```text
+groups OK: 协同模式=2, 合作学校=4, 教师专项定向地区=6
+```
+
+韩山学院运行：
+
+```text
+main.py --stage 3
+  --input-a data/韩山师范学院.xlsx --sheet-a A
+  --input-b data/韩山师范学院.xlsx --sheet-b B
+```
+
+结果：
+
+```text
+MATCH=19
+UNMATCH=2
+REVIEW=0
+弱冲突 reason_desc=0
+```
+
+韩山案例当前没有触发弱冲突 REVIEW；说明弱冲突分支尚未被真实数据覆盖。
+
+仍缺：
+
+```text
+global_check 弱冲突统计
+main.print_stats 弱冲突统计行
+diagnostics.py 关键词组冲突 CSV
+```
+
