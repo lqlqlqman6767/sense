@@ -278,6 +278,20 @@ def load_remark_tags(path=REMARK_TAGS_FILE):
 
 REMARK_TAGS, NEGATION_PREFIXES = load_remark_tags(REMARK_TAGS_FILE)
 
+
+def load_remark_extras(path=REMARK_TAGS_FILE):
+    with open(resolve_path(path), "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return {
+        "groups": data.get("groups", {}),
+        "generic": data.get("generic", []),
+        "gender": data.get("gender", {"male": [], "female": []}),
+    }
+
+
+REMARK_EXTRAS_RAW = load_remark_extras(REMARK_TAGS_FILE)
+
+
 # ============================================================
 # 6. 规则表与编码
 # ============================================================
@@ -428,6 +442,37 @@ def validate_config():
     for i, w in enumerate(g["B_EARLY_NORMAL_WORDS"]):
         if not str(w).strip():
             raise ConfigError(f"B_EARLY_NORMAL_WORDS 第 {i} 个元素为空")
+
+    extras = g["REMARK_EXTRAS_RAW"]
+    tags = g["REMARK_TAGS"]
+    if not tags:
+        extras = {"groups": {}, "generic": [], "gender": {"male": [], "female": []}}
+    groups = extras.get("groups", {})
+    if not isinstance(groups, dict):
+        raise ConfigError("REMARK_EXTRAS_RAW.groups 必须是对象")
+    seen_groups = {}
+    for gname, members in groups.items():
+        if not isinstance(gname, str) or not gname.strip() or not isinstance(members, list):
+            raise ConfigError(f"关键词组结构错误: {gname!r}")
+        for tag in members:
+            if tag not in tags:
+                raise ConfigError(f"关键词组 {gname!r} 含不存在的标签: {tag!r}")
+            if tag in seen_groups and seen_groups[tag] != gname:
+                raise ConfigError(f"标签 {tag!r} 同时属于组 {seen_groups[tag]!r} 和 {gname!r}")
+            seen_groups[tag] = gname
+    generic = extras.get("generic", [])
+    for tag in generic:
+        if tag not in tags:
+            raise ConfigError(f"泛化标签不存在: {tag!r}")
+        if tag in seen_groups:
+            raise ConfigError(f"泛化标签不能属于关键词组: {tag!r}")
+    gender = extras.get("gender", {})
+    male, female = set(gender.get("male", [])), set(gender.get("female", []))
+    for tag in male | female:
+        if tag not in tags:
+            raise ConfigError(f"性别标签不存在: {tag!r}")
+    if male & female:
+        raise ConfigError(f"性别标签同时属于男/女: {sorted(male & female)}")
 
     expected = {"U01", "U02", "U03", "U04", "U05"}
     if set(g["REASON_CODES"]) != expected:

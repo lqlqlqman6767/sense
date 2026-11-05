@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 import config
+import normalizer
 import remark_compare
 import rule_engine
 
@@ -236,6 +237,21 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
+    extras = normalizer.get_tag_extras()
+    am = (_take(A_std, "remark_mask", a_pos).astype(object) |
+          (_take(A_std, "major_name_mask", a_pos).astype(object) if "major_name_mask" in A_std.columns
+           else np.zeros(len(a_pos), dtype=object)))
+    bm = (_take(B_std, "remark_mask", b_pos).astype(object) |
+          (_take(B_std, "major_name_mask", b_pos).astype(object) if "major_name_mask" in B_std.columns
+           else np.zeros(len(b_pos), dtype=object)))
+    group_conflicts = []
+    for gname, gmask, _members in extras.groups:
+        a_has = np.array([bool(int(v) & gmask) for v in am], dtype=bool)
+        b_has = np.array([bool(int(v) & gmask) for v in bm], dtype=bool)
+        common = np.array([bool(int(a) & int(b) & gmask) for a, b in zip(am, bm)], dtype=bool)
+        conflict = a_has & b_has & ~common
+        states[f"group:{gname}"] = conflict
+        group_conflicts.append((gname, conflict))
     states["remark_struct_hard"], states["remark_struct_penalty"], \
         states["remark_struct_score"], states["remark_core_exact"] = _remark_struct_fields(
             A_std, B_std, a_pos, b_pos)
@@ -249,6 +265,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     # 计划标签双方都明确且不同：直接不能匹配
     hard |= states["plan_tag"] == CONFLICT
     hard |= states["remark_struct_hard"]
+    for _gname, _gc in group_conflicts:
+        hard |= _gc
 
     conflicts = np.empty(len(a_pos), dtype=object)
     conflicts[:] = None
@@ -260,6 +278,9 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
             names.append("plan_tag")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
+        for gname, gc in group_conflicts:
+            if gc[i]:
+                names.append(f"关键词组:{gname}")
         conflicts[i] = tuple(names)
 
     states["hard_conflict"] = hard

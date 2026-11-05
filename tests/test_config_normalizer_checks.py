@@ -46,6 +46,7 @@ def test_alias_value_checked_under_province_alias(monkeypatch):
 
 def test_empty_remark_keyword(monkeypatch):
     monkeypatch.setattr(config, "REMARK_TAGS", {"定向": ("定向", " ")})
+    monkeypatch.setattr(config, "REMARK_EXTRAS_RAW", {"groups": {}, "generic": [], "gender": {"male": [], "female": []}})
     with pytest.raises(ConfigError, match="为空"):
         config.validate_config()
 
@@ -59,5 +60,6 @@ def test_empty_negation_prefix(monkeypatch):
 def test_separator_appears_after_normalization(monkeypatch):
     # 全角竖线经 NFKC 变为 "|"
     monkeypatch.setattr(config, "REMARK_TAGS", {"定向": ("定向", "甲｜乙")})
+    monkeypatch.setattr(config, "REMARK_EXTRAS_RAW", {"groups": {}, "generic": [], "gender": {"male": [], "female": []}})
     with pytest.raises(ConfigError, match="REMARK_SEPARATOR"):
         config.validate_config()

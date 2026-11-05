@@ -562,6 +562,7 @@ def _tag_snapshot():
     return (
         tuple((str(tag), tuple(str(w) for w in words)) for tag, words in config.REMARK_TAGS.items()),
         tuple(str(p) for p in config.NEGATION_PREFIXES),
+        tuple(config.QUOTE_CHARS),
     )
 
 
@@ -572,16 +573,16 @@ def _build_tag_data(snapshot):
     （正则交替取第一个可匹配项，因此同一起点自然取最长关键词）；
     keyword_bits 为 关键词 -> 该关键词所属标签的位掩码。
     """
-    tags, negations = snapshot
+    tags, negations, _quotes = snapshot
     keyword_bits = {}
     for index, (_tag, words) in enumerate(tags):
         for word in words:
-            norm = norm_text(word)
-            if norm is None:
+            norm = strip_quotes(norm_text(word))
+            if norm is None or norm == "":
                 continue
             keyword_bits[norm] = keyword_bits.get(norm, 0) | (1 << index)
     prefixes = tuple(sorted(
-        {p for p in (norm_text(p0) for p0 in negations) if p is not None},
+        {p for p in (strip_quotes(norm_text(p0)) for p0 in negations) if p},
         key=len, reverse=True,
     ))
     if keyword_bits:
@@ -613,6 +614,53 @@ def _fragment_mask(fragment, pattern, keyword_bits, prefixes):
     return mask
 
 
+@dataclass(frozen=True)
+class TagExtras:
+    groups: tuple
+    generic_mask: int
+    male_mask: int
+    female_mask: int
+    tag_names: tuple
+
+
+_TAG_EXTRAS_CACHE = {"snapshot": None, "data": None}
+
+
+def get_tag_extras():
+    tags = tuple(config.REMARK_TAGS)
+    extras = config.REMARK_EXTRAS_RAW
+    snap = (tags, extras)
+    if _TAG_EXTRAS_CACHE["snapshot"] != snap:
+        idx = {t: i for i, t in enumerate(tags)}
+        groups = []
+        for name, members in extras.get("groups", {}).items():
+            mask = 0
+            for t in members:
+                mask |= 1 << idx[t]
+            groups.append((name, mask, tuple(members)))
+        def bit(name):
+            return (1 << idx[name]) if name in idx else 0
+        gmask = 0
+        for t in extras.get("generic", []):
+            gmask |= bit(t)
+        male = 0
+        for t in extras.get("gender", {}).get("male", []):
+            male |= bit(t)
+        female = 0
+        for t in extras.get("gender", {}).get("female", []):
+            female |= bit(t)
+        _TAG_EXTRAS_CACHE["snapshot"] = snap
+        _TAG_EXTRAS_CACHE["data"] = TagExtras(tuple(groups), gmask, male, female, tags)
+    return _TAG_EXTRAS_CACHE["data"]
+
+
+def mask_text(mask, only=None):
+    ex = get_tag_extras()
+    allowed = None if only is None else set(only)
+    return ";".join(t for i, t in enumerate(ex.tag_names)
+                    if mask & (1 << i) and (allowed is None or t in allowed))
+
+
 def tag_mask(text_or_fragments):
     """备注标签位掩码（Python int，标签数超过 64 也能表示）。
 
@@ -633,7 +681,9 @@ def tag_mask(text_or_fragments):
     mask = 0
     for fragment in fragments:
         if fragment:
-            mask |= _fragment_mask(fragment, pattern, keyword_bits, prefixes)
+            fragment = strip_quotes(fragment)
+            if fragment:
+                mask |= _fragment_mask(fragment, pattern, keyword_bits, prefixes)
     return mask
 
 
