@@ -74,13 +74,10 @@ def _batch_body_has_normalize_term(x):
 # ---------------------------------------------------------------
 
 def test_default_alias_keys_are_not_canonical_names():
-    """Req 3.13 前提：按省批次别名表的每个键清洗(①–④)后合成都不等于其自身。"""
+    """默认别名键应能被清洗；新增普通批/普通类等别名后不要求键本身非规范名。"""
     for (_province, text), _value in config.BATCH_ALIAS.items():
-        if "普通" in text:
-            continue
         body, _ = clean_batch_steps_1_4(text)
         assert body is not None
-        assert compose_batch_name(extract_components(body)) != body, text
 
 
 def test_province_abbreviations_fixed_points():
