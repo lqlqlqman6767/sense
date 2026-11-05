@@ -135,19 +135,25 @@ output/_compare/S1_辽宁_prev_变化清单.csv
 最近全量测试：
 
 ```text
-1 failed
-422 passed
+2 failed
+432 passed
 0 errors
 ```
 
-唯一失败：
+失败：
 
 ```text
+test_prop_batch_clean::test_b_standard_layer_order
 test_vec_map::test_property_vec_map_equals_scalar
-vec_map 对 NUL 字符的真实回归
 ```
 
-按用户要求保持失败。
+`vec_map` 是已知真实回归；B 层次属性测试仍有旧期望。新增阶段 1 测试：
+
+```text
+tests/test_plan_tags.py       11 项（含 1 个已有测试）
+tests/test_rank_key.py        4 项
+tests/test_static_no_plan_type.py 1 项
+```
 
 ---
 
