@@ -98,13 +98,13 @@ def test_split_scope_keeps_only_in_scope_rows_in_order():
     before = a.copy(deep=True)
     scope, rep = nz.split_scope(a, nz.scope_keys(b_std), verbose=False)
 
-    assert list(scope["special_name"]) == ["甲", "丙", "庚", "癸"]
+    assert list(scope["专业名称"]) == ["甲", "丙", "庚", "癸"]
     assert list(scope.index) == [0, 2, 6, 9]                    # 索引 = 全量 A 的位置
     assert list(scope.columns) == list(a.columns)               # 原列、原顺序
     pd.testing.assert_frame_equal(a, before)                    # 全量 A 不被改动
     # 原值保持不变（float 省份、带空白的院校ID 都不被规范化）
-    assert scope.loc[6, "province_id"] == 130000.0
-    assert scope.loc[9, "school_id"] == " 1001.0 "
+    assert scope.loc[6, "生源地"] == 130000.0
+    assert scope.loc[9, "院校名称"] == " 1001.0 "
 
     assert (rep.total, rep.kept, rep.excluded) == (10, 4, 6)
     assert rep.kept + rep.excluded == rep.total
@@ -116,7 +116,7 @@ def test_split_scope_counts_province_failures_on_full_a():
     # 行 5（abc）与行 7（999999）无法转换；二者都在范围外，仍计入；行 8 为缺失，不计入
     assert rep.province_failed == 2
     assert rep.province_failed_examples == ["abc", "999999"]
-    assert "abc" not in set(scope["province_id"].astype(str))
+    assert "abc" not in set(scope["生源地"].astype(str))
 
 
 def test_split_scope_examples_capped_at_20_distinct_in_row_order():
@@ -195,24 +195,26 @@ def test_normalize_a_matches_scalar_functions(a_batch, legal):
     std, _ = nz.normalize_a(a, a_batch, legal, verbose=False)
     for i in range(len(a)):
         row = a.iloc[i]
-        pid, bt = row["province_id"], row["batch_type"]
+        pid, bt = row["生源地"], row["批次"]
         province = nz.norm_province_id(pid)
         name = nz.map_a_batch_name(pid, bt, a_batch)
+        if name is None:
+            name = nz.norm_text(bt)
         body, frags = nz.clean_batch(name, province)
         layer, early, seg, order = nz.extract_components(body)
         name_std = nz.compose_batch_name((layer, early, seg, order))
         expected = {
-            "school_id": nz.norm_code(row["school_id"]),
+            "school_id": nz.norm_code(row["院校名称"]),
             "province": province,
-            "major_name": nz.norm_major(row["special_name"]),
-            "major_code": nz.norm_code(row["special_code"]),
-            "subject": nz.norm_subject_a(row["subject"]),
+            "major_name": nz.norm_major(row["专业名称"]),
+            "major_code": nz.norm_code(row["专业代码"]),
+            "subject": nz.norm_subject_a(row["科类"]),
             "batch_name": name, "batch_body": body, "batch_remark": frags,
             "batch_layer": layer, "early": early, "segment": seg, "batch_order": order,
             "batch_name_std": name_std,
             "batch_check": nz.batch_check(name, name_std, province, legal),
             "layer": layer,
-            "major_group": nz.norm_major_group(row["major_group"]),
+            "major_group": nz.norm_major_group(row["专业组代码"]),
         }
         for col, value in expected.items():
             assert std.at[i, col] == value, (i, col, std.at[i, col], value)

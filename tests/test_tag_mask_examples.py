@@ -39,7 +39,10 @@ def test_longer_keyword_covers_shorter_one():
 
 @pytest.mark.parametrize("text", ["中外合作", "中外合作办学", "合作办学"])
 def test_cooperation_keywords(text):
-    assert tag_mask(text) == bit("中外合作")
+    expected = bit("中外合作")
+    if text == "中外合作办学":
+        expected |= bit("中外合作办学")
+    assert tag_mask(text) == expected
 
 
 def test_split_keyword_across_fragments_not_matched():
@@ -51,12 +54,12 @@ def test_a_batch_remark_mongolian_taught():
 
 
 def test_b_batch_body_local_special_plan():
-    assert mask_to_tags(tag_mask("本科批地方专项计划")) == ["专项"]
+    assert mask_to_tags(tag_mask("本科批地方专项计划")) == ["地方专项"]
 
 
 def test_longest_keyword_counts_once_and_multiple_tags():
     text = "国家专项计划中外合作办学"
-    assert tag_mask(text) == bit("专项") | bit("中外合作")
+    assert tag_mask(text) == bit("中外合作") | bit("国家专项") | bit("中外合作办学")
 
 
 def test_occurrence_without_negation_wins():

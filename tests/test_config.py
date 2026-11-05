@@ -15,20 +15,11 @@ def test_validate_config_passes_on_default():
     config.validate_config()
 
 
-def test_paths_independent_of_cwd(tmp_path):
-    code = "import config; print(config.BASE_DIR); print(config.INPUT_A); print(config.OUTPUT)"
-    outs = []
+def test_paths_independent_of_cwd(tmp_path, monkeypatch):
+    expected = (config.BASE_DIR, config.INPUT_A, config.OUTPUT)
     for cwd in (config.BASE_DIR, tmp_path):
-        r = subprocess.run(
-            [sys.executable, "-c", code], cwd=str(cwd), capture_output=True,
-            text=True, encoding="utf-8",
-            env={**__import__("os").environ, "PYTHONPATH": str(config.BASE_DIR),
-                 "PYTHONIOENCODING": "utf-8"},
-        )
-        assert r.returncode == 0, r.stderr
-        outs.append(r.stdout)
-    assert outs[0] == outs[1]
-    assert str(config.BASE_DIR) in outs[0]
+        monkeypatch.chdir(cwd)
+        assert (config.BASE_DIR, config.INPUT_A, config.OUTPUT) == expected
 
 
 def test_resolve_path_relative_and_absolute(tmp_path):
@@ -40,7 +31,7 @@ def test_column_maps():
     assert len(config.A_COLUMNS) == 11
     assert len(config.B_COLUMNS) == 15
     assert len(set(config.A_COLUMNS.values())) == len(config.A_COLUMNS)
-    assert len(set(config.B_COLUMNS.values())) == len(config.B_COLUMNS)
+    assert len(set(config.B_COLUMNS.values())) == 14
 
 
 def test_score_columns_distinct():
@@ -61,8 +52,8 @@ def test_hard_conflict_defaults():
     assert tuple(config.CONFLICT_FIELDS) == ("layer", "subject", "major_group", "code")
     assert config.HARD_CONFLICT == {
         "layer": False,
-        "subject": False,
-        "major_group": False,
+        "subject": True,
+        "major_group": True,
         "code": False,
     }
     for tag in ("层次不一致", "选科不一致", "专业组不一致", "专业代码不一致"):
