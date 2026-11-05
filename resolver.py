@@ -234,6 +234,17 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     b_unknown = np.array([v is None or (isinstance(v, float) and v != v) for v in b_early], dtype=bool)
     states["early_pref"] = (a_yes & b_yes).astype(np.int64)
     states["early_unconfirmed"] = a_yes & b_unknown
+    ga = np.asarray(_take(A_std, "gender", a_pos), dtype=object) if "gender" in A_std.columns else np.array([None] * len(a_pos), dtype=object)
+    gb = np.asarray(_take(B_std, "gender", b_pos), dtype=object) if "gender" in B_std.columns else np.array([None] * len(b_pos), dtype=object)
+    sex = {"男": 1, "女": 2, "原则上男": 1, "原则上女": 2}
+    sa = np.array([sex.get(str(v), 0) for v in ga], dtype=np.int8)
+    sb = np.array([sex.get(str(v), 0) for v in gb], dtype=np.int8)
+    compared = (sa > 0) & (sb > 0)
+    diff = compared & (sa != sb)
+    soft = np.array([str(v) in ("原则上男", "原则上女") for v in ga], dtype=bool)
+    states["gender"] = np.where(compared, np.where(diff, CONFLICT, MATCH), UNKNOWN).astype(np.int8)
+    states["gender_hard"] = diff & ~soft
+    states["gender_weak"] = diff & soft
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
@@ -264,6 +275,7 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     hard |= states["batch"] == CONFLICT
     # 计划标签双方都明确且不同：直接不能匹配
     hard |= states["plan_tag"] == CONFLICT
+    hard |= states["gender_hard"]
     hard |= states["remark_struct_hard"]
     for _gname, _gc in group_conflicts:
         hard |= _gc
@@ -276,6 +288,8 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
             names.append("batch")
         if states["plan_tag"][i] == CONFLICT:
             names.append("plan_tag")
+        if states["gender_hard"][i]:
+            names.append("gender")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
         for gname, gc in group_conflicts:
@@ -336,7 +350,7 @@ def encode_keys(states):
         P=(4095 - np.minimum(penalty, 4095)).astype(np.int64),
         plan_score=plan_score.astype(np.int64),
         key_code=key_code.astype(np.int64),
-        gender_match=np.zeros(len(key_code), dtype=np.int64),
+        gender_match=(states.get("gender", np.zeros(len(key_code))) == MATCH).astype(np.int64),
         weak_free=np.ones(len(key_code), dtype=np.int64),
     )
 
@@ -624,7 +638,7 @@ def bulk_unmatched(A_std, cs):
 
 _RESOLVE_ONE_DEFAULTS = (
     "layer", "subject", "major_group", "major_code",
-    "early", "segment", "batch_order", "plan_mask",
+    "early", "segment", "batch_order", "plan_mask", "gender",
 )
 
 

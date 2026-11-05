@@ -219,6 +219,9 @@ SEGMENT_CN_DIGITS = "一二三四五六七八九十"
 BATCH_NAME_TEMPLATE = "{prefix}{early}{order}批{segment}段"
 B_EARLY_IMPLICIT_NO_PROVINCES = frozenset()
 B_EARLY_NORMAL_WORDS = ("普通", "常规")
+A_GENDER_COLUMN = "性别要求"
+B_GENDER_COLUMN = "招生性别"
+GENDER_A_MAP = {"1": "男", "2": "女", "3": "原则上男", "4": "原则上女", "0": "不限"}
 # (标准省份或 "*", 批次主体) -> 规范批次名
 BATCH_ALIAS = {
     ("*", "本科普通批"): "本科批",

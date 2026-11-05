@@ -41,6 +41,46 @@ def strip_quotes(s):
     return s.translate(_QUOTE_TABLE) if isinstance(s, str) else s
 
 
+GENDER_UNLIMITED = "不限"
+GENDER_UNKNOWN = "未知"
+
+
+def norm_gender_a(x):
+    t = norm_text(x)
+    if t is None:
+        return GENDER_UNLIMITED, False
+    key = t[:-2] if t.endswith(".0") else t
+    if key in config.GENDER_A_MAP:
+        return config.GENDER_A_MAP[key], False
+    return GENDER_UNLIMITED, True
+
+
+def norm_gender_b(x):
+    t = norm_text(x)
+    if t is None:
+        return None
+    m, f = "男" in t, "女" in t
+    if m and f:
+        return GENDER_UNKNOWN
+    if m:
+        return "男"
+    if f:
+        return "女"
+    return GENDER_UNLIMITED
+
+
+def gender_from_tags(remark_mask, ex):
+    m = bool(int(remark_mask) & ex.male_mask)
+    f = bool(int(remark_mask) & ex.female_mask)
+    if m and f:
+        return GENDER_UNKNOWN
+    if m:
+        return "男"
+    if f:
+        return "女"
+    return None
+
+
 def norm_code(x):
     """norm_text 后，仅当整串匹配 ^[0-9]+\\.0$ 时去掉末尾 ".0"；不补、不删前导零。"""
     s = norm_text(x)
@@ -774,14 +814,14 @@ EXAMPLE_LIMIT = 20
 A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
-    "batch_order", "batch_name_std", "batch_check", "layer", "plan_mask", "plan_text", "major_group", "remark_mask",
+    "batch_order", "batch_name_std", "batch_check", "layer", "plan_mask", "plan_text", "gender", "major_group", "remark_mask",
     "major_name_mask", "collect", "remark_struct", "remark_major_core",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "plan_mask", "plan_text", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
+    "plan_mask", "plan_text", "gender", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
     "remark_major_core",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
@@ -1229,6 +1269,15 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
         b_id = _object_array(n)
         b_id[:] = [f"B_{r:08d}" for r in _excel_rows(B_kept).tolist()]
 
+    if config.B_GENDER_COLUMN in B_kept.columns:
+        gender = vec_map(_get_col(B_kept, config.B_GENDER_COLUMN), norm_gender_b)
+        ex = get_tag_extras()
+        fallback = [gender_from_tags(m, ex) for m in remark_mask.tolist()]
+        gender = gender.where(gender.notna(), pd.Series(fallback, dtype=object))
+    else:
+        ex = get_tag_extras()
+        gender = pd.Series([gender_from_tags(m, ex) for m in remark_mask.tolist()], dtype=object)
+
     data = {
         "b_pos": np.arange(n, dtype=np.int64),
         "b_id": b_id,
@@ -1242,6 +1291,7 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
         "layer": pd.Series(layer, dtype=object),
         "plan_mask": plan_mask,
         "plan_text": plan_text,
+        "gender": gender,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
@@ -1366,6 +1416,14 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
              "分类", "院校方向", "民族要求", "生源类型", "政治面貌"), "A")
         plan_mask = plan_result.mask
         plan_text = plan_result.text
+    if config.A_GENDER_COLUMN in A_scope_raw.columns:
+        gender = vec_map(_get_col(A_scope_raw, config.A_GENDER_COLUMN),
+                         lambda x: norm_gender_a(x)[0])
+    else:
+        if verbose:
+            print(f"[警告] A 表缺少性别要求列，全部按不限处理：{config.A_GENDER_COLUMN}")
+        gender = _object_array(n)
+        gender[:] = [GENDER_UNLIMITED] * n
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
 
     A_std = pd.DataFrame({
@@ -1380,6 +1438,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
         "layer": layer,                       # A 的标准层次即批次层次成分（Req 3.6）
         "plan_mask": plan_mask,
         "plan_text": plan_text,
+        "gender": gender,
         "major_group": major_group,
         "remark_mask": remark_mask,
         "major_name_mask": major_name_mask,
