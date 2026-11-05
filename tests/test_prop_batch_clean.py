@@ -248,11 +248,9 @@ def test_b_standard_layer_order(triples):
 
     for i, (l1, l2, b) in enumerate(triples):
         # B_COLUMNS 的 layer_primary/layer_secondary 实际映射到同一“层次”列；
-        # 工厂去重后只有一列，按实际保留值（secondary 覆盖 primary）核对。
-        effective_layer = l2 if l2 is not None else l1
+        # 覆盖顺序是 secondary 后写，覆盖 primary（包括 None）。
+        effective_layer = l2
         expected_layer = ref_b_layer(effective_layer, None, b, "四川")
-        if effective_layer == "高职" and b is None:
-            expected_layer = None
         got = b_std["layer"].iloc[i]
         assert (None if pd.isna(got) else got) == expected_layer
 
