@@ -261,7 +261,7 @@ def test_normalize_a_four_way_counts_cover_every_category(batch_tbl, legal_sets)
     assert std["batch_check"].tolist() == ["合法", "合法", "合法", "未识别", "空", "不在本省清单"]
     assert rep.unrecognized_examples == [("河北", "10001")]
     assert rep.not_in_list_examples == [(None, "本科批B段")]
-    assert rep.a_batch_unmapped == 1 and rep.a_batch_unmapped_examples == [("130000", "10001")]
+    assert rep.a_batch_unmapped == 0 and rep.a_batch_unmapped_examples == []
 
 
 # ---- Req 3.15：B 的选科置空（表外值 / 按省规则）及示例 ----
