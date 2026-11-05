@@ -472,6 +472,9 @@ def print_stats(outcome, path, t0):
     print("风险标签出现次数:")
     for tag in config.RISK_TAGS:
         print(f"  {tag}: {int(risk_counts.get(tag, 0))}")
+    weak_review = int(((sheet_a["match_status"] == "REVIEW") &
+                       sheet_a["reason_desc"].fillna("").str.contains("弱冲突")).sum())
+    print(f"弱冲突导致的 REVIEW: {weak_review}")
 
     dist = _u04_field_distribution(final)
     print("U04 冲突字段分布（候选级）:")
