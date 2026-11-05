@@ -256,13 +256,32 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
           (_take(B_std, "major_name_mask", b_pos).astype(object) if "major_name_mask" in B_std.columns
            else np.zeros(len(b_pos), dtype=object)))
     group_conflicts = []
+    group_weaks = []
     for gname, gmask, _members in extras.groups:
-        a_has = np.array([bool(int(v) & gmask) for v in am], dtype=bool)
-        b_has = np.array([bool(int(v) & gmask) for v in bm], dtype=bool)
-        common = np.array([bool(int(a) & int(b) & gmask) for a, b in zip(am, bm)], dtype=bool)
-        conflict = a_has & b_has & ~common
-        states[f"group:{gname}"] = conflict
-        group_conflicts.append((gname, conflict))
+        sa = np.array([int(v) & gmask for v in am], dtype=object)
+        sb = np.array([int(v) & gmask for v in bm], dtype=object)
+        a_has = np.array([x != 0 for x in sa], dtype=bool)
+        b_has = np.array([x != 0 for x in sb], dtype=bool)
+        common = np.array([bool(int(a) & int(b)) for a, b in zip(sa, sb)], dtype=bool)
+        na = np.array([int(x).bit_count() for x in sa])
+        nb = np.array([int(x).bit_count() for x in sb])
+        weak = a_has & b_has & ~common & (((na == 1) & (nb >= 2)) | ((nb == 1) & (na >= 2)))
+        hard = a_has & b_has & ~common & ~weak
+        states[f"group:{gname}"] = hard
+        group_conflicts.append((gname, hard))
+        group_weaks.append((gname, weak, sa, sb))
+
+    weak_items = [[] for _ in range(len(a_pos))]
+    for gname, weak, sa, sb in group_weaks:
+        for i in np.flatnonzero(weak):
+            weak_items[i].append(("关键词组一对多", gname,
+                                  normalizer.mask_text(int(sa[i])),
+                                  normalizer.mask_text(int(sb[i]))))
+    for i in np.flatnonzero(states["gender_weak"]):
+        weak_items[i].append(("性别", "", str(ga[i]), str(gb[i])))
+    states["weak_items"] = np.array([tuple(x) if x else None for x in weak_items], dtype=object)
+
+
     states["remark_struct_hard"], states["remark_struct_penalty"], \
         states["remark_struct_score"], states["remark_core_exact"] = _remark_struct_fields(
             A_std, B_std, a_pos, b_pos)
@@ -413,6 +432,7 @@ class CandidateEntry:
     key_code: int
     rank_code: int
     recall_sources: frozenset
+    weak: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -421,6 +441,7 @@ class Diagnostics:
     conflicts: tuple = ()     # U04：((B_ID, 冲突字段名元组), ...) 按 B_ID 升序
     missing: tuple = ()       # U05：缺失的必需字段
     u03_detail: Optional[str] = None   # 由 Global_Checker 填写
+    weak: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -469,6 +490,7 @@ def _make_entry(sl, i, rule, extra_risk_mask=0):
         key_code=int(sl["key_code"][i]),
         rank_code=int(sl["rank_code"][i]),
         recall_sources=_recall_sources(sl["recall_mask"][i]),
+        weak=sl.get("weak_items", np.array([None] * len(sl["b_id"]), dtype=object))[i] or (),
     )
 
 
@@ -553,6 +575,13 @@ def decide_for_a(a_pos, a_row, sl):
     priority = tuple(priority)
 
     first = priority[0]
+    if len(first) == 1 and first[0].weak:
+        return ResolveResult(
+            a_pos=int(a_pos), a_row=int(a_row), status="REVIEW",
+            bi=None, rule=None, level=None, evidence=None, field_states=None,
+            risk=(), reason="U02", priority=(),
+            diagnostics=Diagnostics(weak=first[0].weak),
+        )
     if len(first) == 1:
         e = first[0]
         return ResolveResult(
@@ -577,6 +606,7 @@ def _sorted_edge_arrays(A_std, B_std, edges):
         hard_conflict=ev["hard_conflict"], conflicts=ev["conflicts"],
         key_code=ev["key_code"], rank_code=ev["rank_code"],
         core_rule=ev["core_rule"], risk_mask=ev["risk_mask"],
+        weak_items=ev["weak_items"],
         remark_core_exact=ev["remark_core_exact"],
         b_id=edges["b_id"].to_numpy(dtype=object),
         recall_mask=edges["recall_mask"].to_numpy(),

@@ -103,11 +103,9 @@ test_vec_map::test_property_vec_map_equals_scalar
 ## 5. 尚未完成
 
 ```text
-1. weak_items 弱冲突
-2. decide_for_a 弱冲突 REVIEW 分支
-3. global_check 弱冲突统计
-4. diagnostics.py 关键词组冲突 CSV
-5. main.print_stats 弱冲突统计
+1. global_check 弱冲突统计
+2. diagnostics.py 关键词组冲突 CSV
+3. main.print_stats 弱冲突统计
 6. 韩山学院阶段 3 验收
 7. tests/test_weak_conflict.py
 8. tools/acceptance_cases.py --stage 3
@@ -119,7 +117,7 @@ test_vec_map::test_property_vec_map_equals_scalar
 
 ```text
 关键词组 / 去引号 / 泛化 / 性别：已接入
-弱冲突与验收：未完成
+弱冲突核心已接入；统计/诊断/验收未完成
 阶段 3 不能宣称完成
 ```
 
