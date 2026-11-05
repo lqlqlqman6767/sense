@@ -226,6 +226,13 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     states["plan_score"] = np.where(both & common, 2, np.where(~a_has & ~b_has, 1, 0)).astype(np.int64)
     states["plan_only_a"] = a_has & ~b_has
     states["plan_only_b"] = ~a_has & b_has
+    a_early = np.asarray(_take(A_std, "early", a_pos), dtype=object)
+    b_early = np.asarray(_take(B_std, "early", b_pos), dtype=object)
+    a_yes = a_early == "是"
+    b_yes = b_early == "是"
+    b_unknown = np.array([v is None or (isinstance(v, float) and v != v) for v in b_early], dtype=bool)
+    states["early_pref"] = (a_yes & b_yes).astype(np.int64)
+    states["early_unconfirmed"] = a_yes & b_unknown
     states["remark"] = _remark_state(A_std, B_std, a_pos, b_pos)
     states["major_tag"], states["major_tag_penalty"] = _major_tag_fields(
         A_std, B_std, a_pos, b_pos)
@@ -304,7 +311,7 @@ def encode_keys(states):
     if plan_score is None:
         plan_score = np.zeros(len(key_code), dtype=np.int64)
     rank_code = compose_rank(
-        early_pref=np.zeros(len(key_code), dtype=np.int64),
+        early_pref=states.get("early_pref", np.zeros(len(key_code), dtype=np.int64)).astype(np.int64),
         P=(4095 - np.minimum(penalty, 4095)).astype(np.int64),
         plan_score=plan_score.astype(np.int64),
         key_code=key_code.astype(np.int64),
@@ -317,6 +324,11 @@ def encode_keys(states):
 
     risk = rule_engine.risk_mask_vec({
         name: states[name] for name in EDGE_STATE_NAMES
+    })
+    risk |= rule_engine.risk_mask_flags({
+        "计划标签仅A有": states.get("plan_only_a", np.zeros(len(key_code), dtype=bool)),
+        "计划标签仅B有": states.get("plan_only_b", np.zeros(len(key_code), dtype=bool)),
+        "提前批未确认": states.get("early_unconfirmed", np.zeros(len(key_code), dtype=bool)),
     })
 
     return {

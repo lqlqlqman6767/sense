@@ -217,6 +217,8 @@ BATCH_KEYWORDS = ("本科", "专科", "提前", "普通", "批", "段", "一批"
 BATCH_ORDERS = {"一批": "一", "二批": "二", "三批": "三"}
 SEGMENT_CN_DIGITS = "一二三四五六七八九十"
 BATCH_NAME_TEMPLATE = "{prefix}{early}{order}批{segment}段"
+B_EARLY_IMPLICIT_NO_PROVINCES = frozenset()
+B_EARLY_NORMAL_WORDS = ("普通", "常规")
 # (标准省份或 "*", 批次主体) -> 规范批次名
 BATCH_ALIAS = {
     ("*", "本科普通批"): "本科批",
@@ -357,6 +359,9 @@ RISK_TAGS = (
     "备注关键词多余",
     "备注关键词不一致",
     "弱匹配补救",
+    "提前批未确认",
+    "计划标签仅A有",
+    "计划标签仅B有",
 )
 RISK_BY_STATE = {
     ("layer", "UNKNOWN"): "层次缺失",
@@ -405,6 +410,7 @@ _GLOSSARY_RISK_TAGS = (
     "备注不一致", "层次缺失", "辅助证据消歧", "使用次优候选",
     "层次不一致", "选科不一致", "专业组不一致", "专业代码不一致",
     "备注关键词多余", "备注关键词不一致", "弱匹配补救",
+    "提前批未确认", "计划标签仅A有", "计划标签仅B有",
 )
 _MAX_REMARK_TAGS = 1024  # 掩码用 Python int，不受 int64 位数限制
 _FORBIDDEN_SEPARATORS = frozenset({"(", ")", "（", "）", "-"})
@@ -415,6 +421,13 @@ def validate_config():
     from errors import ConfigError
 
     g = globals()
+
+    bad_prov = [p for p in g["B_EARLY_IMPLICIT_NO_PROVINCES"] if p not in g["PROVINCE_NAMES"]]
+    if bad_prov:
+        raise ConfigError(f"B_EARLY_IMPLICIT_NO_PROVINCES 含非法省份: {bad_prov}")
+    for i, w in enumerate(g["B_EARLY_NORMAL_WORDS"]):
+        if not str(w).strip():
+            raise ConfigError(f"B_EARLY_NORMAL_WORDS 第 {i} 个元素为空")
 
     expected = {"U01", "U02", "U03", "U04", "U05"}
     if set(g["REASON_CODES"]) != expected:

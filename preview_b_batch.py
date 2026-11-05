@@ -9,6 +9,9 @@ normalizer 中与 ``normalize_b`` 相同的函数对象（D11），不复制任�
 """
 
 from datetime import datetime
+import os
+import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,7 +19,7 @@ import pandas as pd
 import config
 import loader
 import normalizer
-from errors import FatalDataError
+from errors import FatalDataError, MatchingError, OutputWriteError
 
 # 预览工具只检查这 5 个标准字段对应的列（Req 16.9）
 PREVIEW_FIELDS = ("province", "batch", "remark_batch", "remark_major", "remark_plan")
@@ -123,3 +126,71 @@ def build_preview_frame(B_raw, a_table, prov_list) -> pd.DataFrame:
     for name in PREVIEW_APPEND_COLUMNS:
         out[name] = appended[name]
     return out
+
+
+def unique_output_path(out_dir, ts):
+    out_dir = Path(out_dir)
+    base = f"B批次清洗预览_{ts}.xlsx"
+    p = out_dir / base
+    i = 0
+    while p.exists():
+        i += 1
+        p = out_dir / f"B批次清洗预览_{ts}_{i}.xlsx"
+    return p
+
+
+def write_preview(frame, path):
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_excel(tmp, index=False, engine="openpyxl")
+        os.replace(tmp, path)
+    except Exception as e:  # noqa: BLE001
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise OutputWriteError(f"预览写出失败：{path}，{type(e).__name__}: {e}") from e
+
+
+def province_distribution(frame):
+    rows = {}
+    for p, e in zip(frame["标准省份"], frame["提前标记"]):
+        p = str(p) if str(p) not in ("", "nan") else "（空）"
+        d = rows.setdefault(p, [0, 0, 0])
+        if e == "是":
+            d[0] += 1
+        elif e == "否":
+            d[1] += 1
+        else:
+            d[2] += 1
+    keys = sorted((k for k in rows if k != "（空）"), key=lambda x: x)
+    if "（空）" in rows:
+        keys.append("（空）")
+    return [(k, *rows[k]) for k in keys]
+
+
+def main(argv=()):
+    try:
+        ts, a_table, prov_list, B_raw = read_preview_inputs()
+        frame = build_preview_frame(B_raw, a_table, prov_list)
+        config.PREVIEW_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        path = unique_output_path(config.PREVIEW_OUTPUT_DIR, ts)
+        write_preview(frame, path)
+        print(f"预览文件: {path}")
+        print(f"总行数: {len(frame)}")
+        dist = province_distribution(frame)
+        for p, y, n, u in dist:
+            assert y + n + u == int((frame["标准省份"].astype(str) == p).sum() if p != "（空）" else (frame["标准省份"].astype(str).isin(["", "nan"])).sum())
+            print(f"  {p}: 是={y} 否={n} 未知={u}")
+        assert sum(y + n + u for _, y, n, u in dist) == len(frame)
+        return 0
+    except MatchingError as e:
+        print(f"[错误] {e}")
+        return e.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

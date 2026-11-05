@@ -336,7 +336,7 @@ def test_normalize_b_matches_scalar_functions(legal):
             "subject": nz.norm_subject_b(row[B_COL["subject"]], province),
             "batch_name": raw_batch, "batch_body": body, "batch_remark": frags,
             "batch_remark_merged": merged, "batch_layer": b_layer,
-            "early": early, "segment": seg, "batch_order": order,
+            "early": nz.b_early_flag(province, raw_batch), "segment": seg, "batch_order": order,
             "batch_name_std": name_std,
             "batch_check": nz.batch_check(raw_batch, name_std, province, legal),
             "layer": layer,

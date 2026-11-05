@@ -258,7 +258,7 @@ def test_b_standard_layer_order(triples):
         ref_body, ref_frags = ref_clean_batch(b, "四川")
         comps = ref_extract_components(ref_body)
         for col, want in (("batch_body", ref_body), ("batch_layer", comps[0]),
-                          ("early", comps[1]), ("segment", comps[2]),
+                          ("early", normalizer.b_early_flag("四川", b)), ("segment", comps[2]),
                           ("batch_order", comps[3])):
             v = b_std[col].iloc[i]
             assert (None if pd.isna(v) else v) == want, col

@@ -261,6 +261,7 @@ _SEGMENT_CN_DIGITS = frozenset(config.SEGMENT_CN_DIGITS)
 
 EARLY_YES = "是"
 EARLY_NO = "否"
+EARLY_UNKNOWN = None
 
 BATCH_CHECK_EMPTY = "空"
 BATCH_CHECK_UNRECOGNIZED = "未识别"
@@ -759,14 +760,25 @@ def _batch_chain_core(province, name, legal):
             tag_mask(fragments), tag_mask(body))
 
 
-def b_batch_chain(province, name, legal=None):
-    """B 批次链：province 为标准省份（或 None），name 为“批次”列原值，legal 为省合法批次集合。
+def b_early_flag(province, name):
+    """B 提前标记三态：只看 (标准省份, 批次原文)，A 侧不变。"""
+    if name is None or (isinstance(name, float) and name != name) or str(name).strip() == "":
+        return EARLY_UNKNOWN
+    text = norm_text(name) or str(name)
+    if "提前" in text:
+        return EARLY_YES
+    if province in config.B_EARLY_IMPLICIT_NO_PROVINCES:
+        return EARLY_NO
+    if any(w in text for w in config.B_EARLY_NORMAL_WORDS):
+        return EARLY_NO
+    return EARLY_UNKNOWN
 
-    返回 10 项元组，见 ``_batch_chain_core``。供 ``vec_map_pair(省份列, 批次列, fn, 10)`` 使用；
-    ``normalize_b`` 与预览工具都经 ``bind_b_batch_chain`` 传入 ``functools.partial(b_batch_chain, legal=…)``，
-    其 ``.func`` 是同一个模块级函数对象。
-    """
-    return _batch_chain_core(province, name, legal)
+
+def b_batch_chain(province, name, legal=None):
+    """B 批次链：只替换对外的 early，其余成分保持旧值。"""
+    out = list(_batch_chain_core(province, name, legal))
+    out[3] = b_early_flag(province, name)
+    return tuple(out)
 
 
 def a_batch_chain(province_id, batch_type, table, legal=None):

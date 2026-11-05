@@ -132,6 +132,15 @@ def risk_mask_vec(states):
     return mask
 
 
+def risk_mask_flags(flags):
+    """布尔数组字典 -> 风险位掩码。"""
+    n = len(next(iter(flags.values()))) if flags else 0
+    mask = np.zeros(n, dtype=np.int64)
+    for tag, arr in flags.items():
+        mask |= np.where(np.asarray(arr, dtype=bool), risk_bit(tag), 0).astype(np.int64)
+    return mask
+
+
 def risk_tags(mask):
     """掩码 -> 按 RISK_TAGS 顺序展开的标签元组（去重、顺序固定）。"""
     mask = int(mask)
