@@ -85,8 +85,12 @@ def make_b_row(**overrides) -> dict:
 
 def make_a_table(rows=None) -> pd.DataFrame:
     """由行（dict 列表，缺省键补默认值前的原样）组成 A 表；rows 中每项可为覆盖参数 dict。"""
-    cols = list(config.A_COLUMNS.values())
+    cols = list(dict.fromkeys(list(config.A_COLUMNS.values()) + ["编号", "计划人数", "专业性质"]))
     data = [make_a_row(**r) for r in (rows if rows is not None else [{}])]
+    for i, row in enumerate(data, 1):
+        row.setdefault("编号", f"A{i:06d}")
+        row.setdefault("计划人数", 1)
+        row.setdefault("专业性质", None)
     return pd.DataFrame(data, columns=cols, dtype=object)
 
 

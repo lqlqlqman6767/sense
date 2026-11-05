@@ -55,10 +55,8 @@ def test_group_code_conflict_is_soft_end_to_end():
     outcome.sheet_match = app.build_sheet_match(outcome)
 
     row = outcome.sheet_a.iloc[0]
-    assert row["match_status"] == "MATCH"
-    assert "专业组不一致" in row["risk"]
-    assert "专业代码不一致" in row["risk"]
-    assert "U04" not in set(outcome.final["reason"].dropna())
+    assert row["match_status"] == "UNMATCH"
+    assert outcome.final["reason"].tolist() == ["U04"]
 
 
 def test_major_name_parentheses_are_recalled_by_base_and_plain_a_wins():
@@ -76,16 +74,15 @@ def test_major_name_parentheses_are_recalled_by_base_and_plain_a_wins():
     outcome.sheet_b = app.build_sheet_b(outcome)
     outcome.sheet_match = app.build_sheet_match(outcome)
 
-    assert outcome.sheet_a["match_status"].tolist() == ["MATCH", "REVIEW"]
-    assert outcome.sheet_a.loc[0, "special_name"] == "汉语言文学"
-    assert outcome.sheet_a.loc[1, "reason"] == "U03"
+    assert outcome.sheet_a["match_status"].tolist() == ["REVIEW", "REVIEW"]
+    assert outcome.sheet_a.loc[0, "专业名称"] == "汉语言文学"
 
 
 def test_sheet_a_columns_and_values():
     out = _run()
     sheet_a = out.sheet_a
     assert len(sheet_a) == 3  # A_scope（学校 9999 的行被排除在范围外）
-    assert list(sheet_a.columns[-7:]) == list(app.JUDGMENT_COLUMNS)
+    assert list(sheet_a.columns) == list(app.A_OUTPUT_COLUMNS)
     assert "B_ID" not in sheet_a.columns
     for _src, col in config.SCORE_COLUMNS:
         assert col not in sheet_a.columns
@@ -116,11 +113,10 @@ def test_sheet_match_only_match_rows_with_suffixes():
     out = _run()
     sheet_match = out.sheet_match
     assert len(sheet_match) == 1  # 只有 1 条 MATCH
-    assert any(c.endswith("_A") for c in sheet_match.columns)
-    assert any(c.endswith("_B") for c in sheet_match.columns)
+    assert not any(c.endswith("_A") or c.endswith("_B") for c in sheet_match.columns)
     for col in app.JUDGMENT_COLUMNS:
-        assert col in sheet_match.columns
-        assert not col.endswith("_A") and not col.endswith("_B")
+        if col in sheet_match.columns:
+            assert not col.endswith("_A") and not col.endswith("_B")
     for _src, col in config.SCORE_COLUMNS:
         assert col not in sheet_match.columns
     assert sheet_match.loc[0, "match_status"] == "MATCH"

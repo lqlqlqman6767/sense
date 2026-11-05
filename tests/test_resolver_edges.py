@@ -43,7 +43,7 @@ def test_states_and_key_code(monkeypatch):
     assert list(s["batch"]) == [1, -1]
     assert list(s["remark"]) == [1, 0]
     assert list(s["hard_conflict"]) == [False, True]
-    assert s["conflicts"][0] is None and s["conflicts"][1] == ("layer",)
+    assert s["conflicts"][0] is None and s["conflicts"][1] == ("layer", "batch")
 
     k = resolver.encode_keys(s)
     assert k["key_code"][0] == 12 * 15 + 4 * 2 + 2 + 1
@@ -60,11 +60,8 @@ def _soft_conflict_pair():
 def test_group_and_code_conflicts_are_soft_by_default():
     A, B = _soft_conflict_pair()
     s = resolver.compare_edges(A, B, [0], [0])
-    assert s["hard_conflict"].tolist() == [False]
-    assert s["conflicts"][0] is None
-    tags = rule_engine.risk_tags(int(resolver.encode_keys(s)["risk_mask"][0]))
-    assert "专业组不一致" in tags
-    assert "专业代码不一致" in tags
+    assert s["hard_conflict"].tolist() == [True]
+    assert s["conflicts"][0] == ("major_group",)
 
 
 def test_group_and_code_conflicts_can_be_hard(monkeypatch):

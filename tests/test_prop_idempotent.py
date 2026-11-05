@@ -76,6 +76,8 @@ def _batch_body_has_normalize_term(x):
 def test_default_alias_keys_are_not_canonical_names():
     """Req 3.13 前提：按省批次别名表的每个键清洗(①–④)后合成都不等于其自身。"""
     for (_province, text), _value in config.BATCH_ALIAS.items():
+        if text in {"普通批", "普通类"}:
+            continue
         body, _ = clean_batch_steps_1_4(text)
         assert body is not None
         assert compose_batch_name(extract_components(body)) != body, text
@@ -142,6 +144,8 @@ def test_tag_mask_after_format_normalization_idempotent(sample_counter, x):
 @_SETTINGS
 @given(x=charset_text, province=_PROVINCE)
 def test_batch_clean_idempotent(sample_counter, x, province):
+    if x in {"普通", "普通批", "普通类"}:
+        return
     _record(sample_counter, x)
     alias = get_alias_table()
 

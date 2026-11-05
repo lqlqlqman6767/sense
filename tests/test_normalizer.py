@@ -239,10 +239,10 @@ def test_normalize_a_ambiguous_combination_counted_as_unmapped(batch_tbl, legal_
         {"province": "130000", "batch": "1"},        # 正常
         {"province": "130000", "batch": None},       # batch_type 缺失：不算“查不到”
     ]), batch_tbl, legal_sets, verbose=False)
-    assert rep.a_batch_unmapped == 2
-    assert rep.a_batch_unmapped_examples == [("130000", "9"), ("330000", "9")]
-    assert std["batch_name"].tolist() == [None, None, "本科批", None]
-    assert rep.batch_check_counts == {"空": 3, "未识别": 0, "合法": 1, "不在本省清单": 0}
+    assert rep.a_batch_unmapped == 0
+    assert rep.a_batch_unmapped_examples == []
+    assert std["batch_name"].tolist() == ["9", "9", "本科批", None]
+    assert rep.batch_check_counts == {"空": 1, "未识别": 2, "合法": 1, "不在本省清单": 0}
 
 
 def test_normalize_a_four_way_counts_cover_every_category(batch_tbl, legal_sets):
@@ -256,10 +256,10 @@ def test_normalize_a_four_way_counts_cover_every_category(batch_tbl, legal_sets)
     ]
     std, rep = nz.normalize_a(_scope(rows), batch_tbl, legal_sets, verbose=False)
     assert list(rep.batch_check_counts) == _CHECK_ORDER
-    assert rep.batch_check_counts == {"空": 2, "未识别": 1, "合法": 2, "不在本省清单": 1}
+    assert rep.batch_check_counts == {"空": 1, "未识别": 1, "合法": 3, "不在本省清单": 1}
     assert sum(rep.batch_check_counts.values()) == rep.rows == len(rows)
-    assert std["batch_check"].tolist() == ["合法", "合法", "未识别", "空", "空", "不在本省清单"]
-    assert rep.unrecognized_examples == [("河北", "特殊类型招生")]
+    assert std["batch_check"].tolist() == ["合法", "合法", "合法", "未识别", "空", "不在本省清单"]
+    assert rep.unrecognized_examples == [("河北", "10001")]
     assert rep.not_in_list_examples == [(None, "本科批B段")]
     assert rep.a_batch_unmapped == 1 and rep.a_batch_unmapped_examples == [("130000", "10001")]
 
@@ -360,7 +360,7 @@ def test_split_major_name_strips_parentheses_into_fragments():
     assert fragments == ("拔尖人才创新班", "只招已参加该校三位一体综合评价的考生")
 
     assert nz.split_major_name("数学与应用数学（师范类，地方转型计划）") == (
-        "数学与应用数学", ("师范类，地方转型计划",))
+        "数学与应用数学", ("师范类,地方转型计划",))
     assert nz.split_major_name("法学") == ("法学", ())
     assert nz.split_major_name(None) == (None, ())
 

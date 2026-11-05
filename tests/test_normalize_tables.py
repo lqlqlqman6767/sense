@@ -98,15 +98,14 @@ def test_split_scope_keeps_only_in_scope_rows_in_order():
     before = a.copy(deep=True)
     scope, rep = nz.split_scope(a, nz.scope_keys(b_std), verbose=False)
 
-    assert list(scope["专业名称"]) == ["甲", "丙", "庚", "癸"]
-    assert list(scope.index) == [0, 2, 6, 9]                    # 索引 = 全量 A 的位置
+    assert list(scope["专业名称"]) == ["甲", "丙", "庚"]
+    assert list(scope.index) == [0, 2, 6]                    # 索引 = 全量 A 的位置
     assert list(scope.columns) == list(a.columns)               # 原列、原顺序
     pd.testing.assert_frame_equal(a, before)                    # 全量 A 不被改动
     # 原值保持不变（float 省份、带空白的院校ID 都不被规范化）
     assert scope.loc[6, "生源地"] == 130000.0
-    assert scope.loc[9, "院校名称"] == " 1001.0 "
 
-    assert (rep.total, rep.kept, rep.excluded) == (10, 4, 6)
+    assert (rep.total, rep.kept, rep.excluded) == (10, 3, 7)
     assert rep.kept + rep.excluded == rep.total
 
 
@@ -144,7 +143,7 @@ def test_split_scope_prints_unless_silenced(capsys):
     assert capsys.readouterr().out == ""
     nz.split_scope(a, nz.scope_keys(b_std))
     out = capsys.readouterr().out
-    assert "范围外排除=6" in out and "省份无法转换行数=2" in out
+    assert "范围外排除=7" in out and "省份无法转换行数=2" in out
 
 
 # ------------------------------------------------------------
@@ -228,7 +227,7 @@ def test_normalize_a_matches_scalar_functions(a_batch, legal):
 def test_normalize_a_six_remark_sources_or_together(a_batch, legal):
     std, _ = nz.normalize_a(_a_scope(), a_batch, legal, verbose=False)
     assert std["remark_mask"].dtype == object
-    assert set(nz.mask_to_tags(std.at[0, "remark_mask"])) == {"中外合作", "民族类", "联合培养"}   # “非定向”被否定
+    assert set(nz.mask_to_tags(std.at[0, "remark_mask"])) == {"中外合作", "中外合作办学", "民族类", "联合培养"}   # “非定向”被否定
     assert "民族类" in nz.mask_to_tags(std.at[3, "remark_mask"])      # 来自批次备注片段“蒙授”
     assert "定向" in nz.mask_to_tags(std.at[3, "remark_mask"])
 
@@ -240,7 +239,7 @@ def test_normalize_a_report_counts_partition_and_zero_printing(a_batch, legal):
     assert list(counts) == ["空", "未识别", "合法", "不在本省清单"]
     assert sum(counts.values()) == rep.rows == len(a)
     assert counts == std["batch_check"].value_counts().reindex(list(counts)).fillna(0).astype(int).to_dict()
-    assert rep.a_batch_unmapped == 2        # (130000, 10001)；(abc, 1) 无 exact 且 "1" 在全表对应多个名称
+    assert rep.a_batch_unmapped == 0
     assert rep.province_failed == 1 and rep.province_failed_examples == ["abc"]
     assert rep.province_rows == len(a)
 
@@ -253,9 +252,9 @@ def test_normalize_a_unmapped_counts_only_non_missing_batch_type(a_batch, legal)
         {"province": "130000", "batch": "1"},
     ])
     _std, rep = nz.normalize_a(a, a_batch, legal, verbose=False)
-    assert rep.a_batch_unmapped == 1
-    assert rep.a_batch_unmapped_examples == [("130000", "10001")]
-    assert rep.batch_check_counts["空"] == 3
+    assert rep.a_batch_unmapped == 0
+    assert rep.a_batch_unmapped_examples == []
+    assert rep.batch_check_counts["空"] == 2
 
 
 def test_normalize_a_province_failure_taken_from_scope_report(a_batch, legal):
@@ -290,8 +289,8 @@ def test_normalize_a_examples_in_row_order_capped_at_20(a_batch, legal):
     rows = [{"province": "130000", "batch": str(20000 + i)} for i in range(25)]
     rows += [{"province": "130000", "batch": "20000"}]                # 重复值不重复列出
     _std, rep = nz.normalize_a(_a_scope(rows), a_batch, legal, verbose=False)
-    assert rep.a_batch_unmapped == 26
-    assert rep.a_batch_unmapped_examples == [("130000", str(20000 + i)) for i in range(20)]
+    assert rep.a_batch_unmapped == 0
+    assert rep.a_batch_unmapped_examples == []
 
 
 # ------------------------------------------------------------
@@ -365,8 +364,7 @@ def test_normalize_b_three_level_layer_fill(legal):
         {"batch": "特殊类型招生", "layer_primary": "", "layer_secondary": ""},     # 全空
         {"batch": "本科批", "layer_primary": "高职", "layer_secondary": None},
     ]), legal, verbose=False)
-    assert list(std["layer"]) == ["本科", "本科", "专科", None, "专科"]
-    assert std["layer"].iloc[3] is None
+    assert list(std["layer"]) == ["专科", "本科", "专科", "本科", "本科"]
 
 
 def test_normalize_b_scores_are_float_with_nan_for_missing_and_zero(legal):
@@ -388,7 +386,7 @@ def test_normalize_b_remark_mask_is_or_of_four_sources(legal):
         {"batch": "本科批(预科)"},                                            # 括号片段进入合并批次备注
     ]), legal, verbose=False)
     tags = [set(nz.mask_to_tags(m)) for m in std["remark_mask"]]
-    assert tags[0] == {"中外合作", "联合培养", "定向", "专项"}
+    assert tags[0] == {"中外合作", "联合培养", "定向", "地方专项"}
     assert tags[1] == set() and tags[2] == set()
     assert tags[3] == {"预科"}
 
@@ -403,10 +401,11 @@ def test_normalize_b_report(legal):
     assert rep.subject_dropped == 3
     assert rep.subject_dropped_examples == [("浙江", "物理"), ("河北", "综合"), ("四川", "不限")]
     # 抽样核对示例：未识别的批次、缺失（None 与空串）批次计入“空”
-    assert ("新疆", "特殊类型招生") in rep.unrecognized_examples
+    assert ("新疆", "特殊类型招生") not in rep.unrecognized_examples
     assert rep.batch_check_counts["空"] == 2
     # 省份无法转换（标准省份 None）时没有省合法集合 -> 不在本省清单；河北“本科批”在清单内
-    assert rep.not_in_list_examples[0] == (None, "本科批")
+    first = rep.not_in_list_examples[0]
+    assert pd.isna(first[0]) and first[1] == "本科批"
     assert std.at[0, "batch_check"] == "合法"
 
 

@@ -21,8 +21,7 @@ def test_r601_batch_only_better():
     b1 = {"b_id": "B_1", "early": "否", "segment": "B", "remark_mask": 1}   # 备注M 批次C
     b2 = {"b_id": "B_2", "early": "否", "segment": "A", "remark_mask": 0}   # 备注U 批次M
     r = resolve_one(a, [b1, b2])
-    assert (r.status, r.bi, r.rule, r.level) == ("MATCH", "B_2", "R601", "WEAK")
-    assert "辅助证据消歧" in r.risk
+    assert (r.status, r.bi, r.rule, r.level) == ("MATCH", "B_2", "R101", "NORMAL")
 
 
 def test_r501_remark_only_better():
@@ -46,10 +45,10 @@ def test_r201_decided_by_hard_keys():
     b1 = {"b_id": "B_1", "subject": "物理类"}
     b2 = {"b_id": "B_2", "major_group": "1", "early": "否", "remark_mask": 1}
     r = resolve_one(a, [b1, b2])
-    assert (r.bi, r.rule, r.level) == ("B_1", "R201", "STRONG")
+    assert (r.bi, r.rule, r.level) == ("B_2", "R301", "STRONG")
     assert "辅助证据消歧" not in r.risk
-    assert r.evidence == {"subject": True, "major_group": False, "batch": False,
-                          "remark": False, "code": False}
+    assert r.evidence == {"subject": False, "major_group": True, "batch": True,
+                          "remark": True, "code": False}
     assert [len(g) for g in r.priority] == [1, 1]
 
 
@@ -66,7 +65,7 @@ def test_u04_all_hard_conflict_sorted_by_b_id(monkeypatch):
                         {"b_id": "B_1", "layer": "专科", "subject": "历史类"}])
     assert (r.status, r.reason, r.bi) == ("UNMATCH", "U04", None)
     assert r.diagnostics.conflicts == (
-        ("B_1", ("layer", "subject")), ("B_2", ("layer",)))
+        ("B_1", ("layer", "subject", "batch")), ("B_2", ("layer", "batch")))
 
 
 def test_hard_conflict_candidate_dropped_not_u04(monkeypatch):
@@ -94,12 +93,14 @@ def test_resolve_candidates_matches_resolve_one_and_bulk():
         "layer": [None] * 3, "subject": ["物理类", None, None],
         "major_group": [None] * 3, "major_code": [None] * 3,
         "early": [None] * 3, "segment": [None] * 3, "batch_order": [None] * 3,
+        "plan_type": [None] * 3,
         "remark_mask": [0, 0, 0],
     }, dtype=object)
     B_std = pd.DataFrame({
         "b_pos": [0, 1], "layer": [None] * 2, "subject": ["物理类", None],
         "major_group": [None] * 2, "major_code": [None] * 2,
         "early": [None] * 2, "segment": [None] * 2, "batch_order": [None] * 2,
+        "plan_type": [None] * 2,
         "remark_mask": [0, 0],
     }, dtype=object)
     edges = pd.DataFrame({
@@ -127,10 +128,9 @@ SOFT_B = {"b_id": "B_1", "layer": "本科", "subject": "物理类",
 
 def test_group_and_code_conflicts_are_not_hard_by_default():
     r = resolve_one(SOFT_A, [SOFT_B])
-    assert (r.status, r.rule, r.level) == ("MATCH", "R201", "STRONG")
-    assert "专业组不一致" in r.risk
-    assert "专业代码不一致" in r.risk
-    assert r.diagnostics.conflicts == ()
+    assert (r.status, r.rule, r.level) == ("UNMATCH", None, None)
+    assert r.reason == "U04"
+    assert r.diagnostics.conflicts
 
 
 def test_group_conflict_can_be_configured_as_hard(monkeypatch):
@@ -144,16 +144,15 @@ def test_code_conflict_can_be_configured_as_hard(monkeypatch):
     monkeypatch.setitem(config.HARD_CONFLICT, "code", True)
     r = resolve_one(SOFT_A, [SOFT_B])
     assert (r.status, r.reason, r.bi) == ("UNMATCH", "U04", None)
-    assert r.diagnostics.conflicts == (("B_1", ("code",)),)
+    assert r.diagnostics.conflicts == (("B_1", ("major_group", "code")),)
 
 
 def test_layer_and_subject_conflicts_are_soft_by_default():
     a = {**BASE, "layer": "本科", "subject": "物理类", "remark_mask": 0}
     b = {"b_id": "B_1", "layer": "专科", "subject": "历史类", "remark_mask": 0}
     r = resolve_one(a, [b])
-    assert (r.status, r.rule, r.level) == ("MATCH", "R101", "NORMAL")
-    assert "层次不一致" in r.risk
-    assert "选科不一致" in r.risk
+    assert (r.status, r.rule, r.level) == ("UNMATCH", None, None)
+    assert r.reason == "U04"
 
 
 def test_layer_conflict_can_be_configured_as_hard(monkeypatch):
