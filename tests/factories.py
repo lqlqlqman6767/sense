@@ -8,6 +8,7 @@
 """
 import sys
 import tempfile
+import itertools
 from pathlib import Path
 
 import pandas as pd
@@ -34,13 +35,21 @@ DEFAULT_SCORES = {
 }
 
 A_BATCH_DF_COLUMNS = ("province_id", "year", "batch_name", "batch_type")
+_BATCH_SEQ = itertools.count()
 
 
 def _resolve_overrides(overrides, mapping, extra_columns=()):
     """把覆盖参数的键统一换成真实列名。未知键抛 KeyError。"""
+    aliases = {
+        "special_name": "major_name",
+        "special_code": "major_code",
+        "batch_type": "batch",
+        "province_id": "province",
+    }
     real_cols = set(mapping.values()) | set(extra_columns)
     out = {}
     for key, value in overrides.items():
+        key = aliases.get(key, key)
         if key in mapping:
             out[mapping[key]] = value
         elif key in real_cols:
@@ -83,7 +92,7 @@ def make_a_table(rows=None) -> pd.DataFrame:
 
 def make_b_table(rows=None) -> pd.DataFrame:
     """由覆盖参数 dict 列表组成 B 表，列为全部真实列（含回填源列）。"""
-    cols = list(config.B_COLUMNS.values()) + [s for s, _ in config.SCORE_COLUMNS]
+    cols = list(dict.fromkeys(list(config.B_COLUMNS.values()) + [s for s, _ in config.SCORE_COLUMNS]))
     data = [make_b_row(**r) for r in (rows if rows is not None else [{}])]
     return pd.DataFrame(data, columns=cols, dtype=object)
 
@@ -117,9 +126,11 @@ def make_a_batch_table(entries=()):
     """构造 loader.ABatchTable：经写出 GBK csv 再用 loader.read_a_batch_table 读取，逻辑与真实一致。"""
     import loader
 
-    with tempfile.TemporaryDirectory() as d:
-        path = write_a_batch_csv(d, make_a_batch_df(entries))
-        return loader.read_a_batch_table(path)
+    # 不使用 tempfile.TemporaryDirectory：DSH 沙箱下其 700 目录不可清理。
+    d = Path(__file__).resolve().parent.parent / ".pytest_work" / "batch_tables"
+    d.mkdir(parents=True, exist_ok=True)
+    path = write_a_batch_csv(d, make_a_batch_df(entries), name=f"批次_{next(_BATCH_SEQ)}.csv")
+    return loader.read_a_batch_table(path)
 
 
 def batch_table(province_id=DEFAULT_A_PROVINCE_ID, batch_type="1", batch_name="本科批", extra=()):

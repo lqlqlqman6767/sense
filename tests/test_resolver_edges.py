@@ -8,11 +8,17 @@ import resolver
 import rule_engine
 
 COLS = ["layer", "subject", "major_group", "major_code", "early", "segment",
-        "batch_order", "remark_mask"]
+        "batch_order", "plan_type", "remark_mask"]
 
 
 def _frame(rows):
-    df = pd.DataFrame(rows, columns=COLS)
+    fixed = []
+    for r in rows:
+        r = list(r)
+        if len(r) == len(COLS) - 1:
+            r = r[:-1] + [None, r[-1]]
+        fixed.append(r)
+    df = pd.DataFrame(fixed, columns=COLS)
     for c in COLS[:-1]:
         df[c] = df[c].astype(object)
     return df

@@ -537,7 +537,7 @@ def bulk_unmatched(A_std, cs):
 
 _RESOLVE_ONE_DEFAULTS = (
     "layer", "subject", "major_group", "major_code",
-    "early", "segment", "batch_order",
+    "early", "segment", "batch_order", "plan_type",
 )
 
 

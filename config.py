@@ -23,8 +23,8 @@ def resolve_path(p):
     return path if path.is_absolute() else BASE_DIR / path
 
 
-INPUT_A = resolve_path("data/内蒙古招生计划.xlsx")
-INPUT_B = resolve_path("data/院校官网内蒙古数据.xlsx")
+INPUT_A = resolve_path("data/陕西招生计划.xlsx")
+INPUT_B = resolve_path("data/院校官网陕西数据.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
 OUTPUT = resolve_path("output/匹配结果.xlsx")
@@ -172,6 +172,20 @@ def default_output_path(input_a=None, input_b=None):
 
 
 OUTPUT = default_output_path(INPUT_A, INPUT_B)
+TESTTMP_DIR = resolve_path("output/_testtmp")
+BASELINE_DIR = resolve_path("output/_baseline")
+PROTECT_FORMAL = os.environ.get("ABC_PROTECT_FORMAL") == "1"
+
+
+def is_formal_result_path(path):
+    """是否为正式结果文件（测试环境禁止写入）。"""
+    path = Path(path)
+    if path.parent != (BASE_DIR / "output"):
+        return False
+    if path.stem == "匹配结果":
+        return True
+    return path.stem in {f"匹配结果_{p}" for p in PROVINCE_NAMES}
+
 KEYWORD_REPORT = resolve_path(
     f"output/备注关键词候选_{province_from_filename(INPUT_A) or province_from_filename(INPUT_B)}.csv"
     if (province_from_filename(INPUT_A) or province_from_filename(INPUT_B))
@@ -305,7 +319,9 @@ CONFLICT_FIELDS = ("layer", "subject", "major_group", "code")
 
 # 哪些核心字段是硬冲突：True 时双方都有值且不同 -> 直接淘汰（U04）；
 # False 时只作为未命中（不提高 key_code）并记录“xxx不一致”风险，不淘汰候选。
-# 当前四个字段默认都不是硬冲突；需要在 config 中显式改 True 才淘汰。
+# layer、code 不是硬冲突；subject、major_group 是硬冲突。
+# 以下类别不经过本表，由 resolver.compare_edges 另行判定为硬冲突：批次（batch）、
+# 计划类型（plan_type，阶段 1 起改为计划标签 plan_tag）、结构化备注（remark_struct）。
 HARD_CONFLICT = {
     "layer": False,
     "subject": True,

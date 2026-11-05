@@ -17,6 +17,7 @@
 import os
 import sys
 import time
+import argparse
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -396,6 +397,8 @@ def write_output(sheets, path):
     —— 多 sheet 场景下 CSV 无法承载，由用户决定如何处理超限数据）。
     """
     path = Path(path)
+    if os.environ.get("ABC_PROTECT_FORMAL") == "1" and config.is_formal_result_path(path):
+        raise OutputWriteError(f"测试环境禁止写入正式结果文件：{path}")
     for name, df in sheets.items():
         if len(df) == 0:
             print(f"[警告] sheet「{name}」行数为 0，仅写出表头")
@@ -561,21 +564,76 @@ def write_keyword_report(outcome, path=None):
 # ============================================================
 
 
-def main():
+@dataclass(frozen=True)
+class RunPaths:
+    input_a: Path
+    input_b: Path
+    output: Path
+    keyword_report: Path
+    sheet_a: object = 0
+    sheet_b: object = 0
+
+
+def parse_args(argv=()):
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--input-a")
+    parser.add_argument("--input-b")
+    parser.add_argument("--sheet-a")
+    parser.add_argument("--sheet-b")
+    parser.add_argument("--output")
+    parser.add_argument("--stage", type=int)
+    parser.add_argument("--testtmp", action="store_true")
+    parser.add_argument("--claim-mode", choices=("pre", "post", "off"))
+    parser.add_argument("--claim-dry-run", action="store_true")
+    parser.add_argument("--no-diagnostics", action="store_true")
+    parser.add_argument("--similarity-backtest", action="store_true")
+    return parser.parse_args(list(argv))
+
+
+def _sheet_value(value):
+    if value is None:
+        return 0
+    text = str(value)
+    return int(text) if text.isdigit() else text
+
+
+def resolve_run_paths(args):
+    input_a = Path(args.input_a) if args.input_a else Path(config.INPUT_A)
+    input_b = Path(args.input_b) if args.input_b else Path(config.INPUT_B)
+    output = Path(args.output) if args.output else Path(
+        config.default_output_path(input_a, input_b) if (args.input_a or args.input_b) else config.OUTPUT
+    )
+    if args.stage is not None:
+        output = output.with_name(f"{output.stem}_S{args.stage}{output.suffix}")
+    if args.testtmp:
+        output = Path(config.TESTTMP_DIR) / output.name
+    suffix = output.stem[len("匹配结果"):] if output.stem.startswith("匹配结果") else ""
+    keyword = output.parent / f"备注关键词候选{suffix}.csv"
+    if not args.output and not args.stage and not args.testtmp and not (args.input_a or args.input_b):
+        keyword = Path(config.KEYWORD_REPORT)
+    return RunPaths(
+        input_a=input_a, input_b=input_b, output=output, keyword_report=keyword,
+        sheet_a=_sheet_value(args.sheet_a), sheet_b=_sheet_value(args.sheet_b),
+    )
+
+
+def main(argv=()):
     t0 = time.time()
+    args = parse_args(argv)
+    paths = resolve_run_paths(args)
     config.validate_config()
 
     a_batch = loader.read_a_batch_table(config.A_BATCH_TABLE)
     prov_list = loader.read_province_batch_list(config.PROVINCE_BATCH_LIST, config.PROVINCE_BATCH_SHEET)
 
-    B_raw = loader.read_table(config.INPUT_B, config.SHEET_B)
+    B_raw = loader.read_table(paths.input_b, paths.sheet_b)
     B_raw = loader.assign_b_ids(B_raw)
     loader.check_columns(B_raw, config.B_COLUMNS, "B")
     B_all_raw = B_raw  # 全量（check_columns 之后、filter_b 之前），BSHEET 使用
     b_filter_reasons = loader.filter_reasons(B_raw)
     B_kept, b_filter_report = loader.filter_b(B_raw)
 
-    A_raw = loader.read_table(config.INPUT_A, config.SHEET_A)
+    A_raw = loader.read_table(paths.input_a, paths.sheet_a)
     loader.check_columns(A_raw, config.A_COLUMNS, "A")
     A_raw = loader.add_a_derived_columns(A_raw)
 
@@ -592,17 +650,17 @@ def main():
         SHEET_NAME_A: outcome.sheet_a,
         SHEET_NAME_B: outcome.sheet_b,
         SHEET_NAME_MATCH: outcome.sheet_match,
-    }, config.OUTPUT)
+    }, paths.output)
     print_stats(outcome, path, t0)
     print_unmatched_remarks(outcome)
     print_unmatched_major_keywords(outcome)
-    write_keyword_report(outcome)
+    write_keyword_report(outcome, paths.keyword_report)
     return 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(sys.argv[1:])
     except MatchingError as err:
         print(f"[错误] {type(err).__name__}: {err}")
         sys.exit(err.exit_code)

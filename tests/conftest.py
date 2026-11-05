@@ -3,12 +3,32 @@
 
 import sys
 from pathlib import Path
+import itertools
+import tempfile
 
 import pytest
 
 ABC_DIR = Path(__file__).resolve().parent.parent
 if str(ABC_DIR) not in sys.path:
     sys.path.insert(0, str(ABC_DIR))
+
+# DSH 沙箱下系统临时目录不可扫描；把 tempfile 也放到工作区内。
+_TMP_ROOT = ABC_DIR / ".pytest_work" / "tempfile"
+_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+tempfile.tempdir = str(_TMP_ROOT)
+
+_TMP_SEQ = itertools.count()
+
+
+@pytest.fixture
+def tmp_path():
+    """环境兼容：DSH 沙箱下 pytest 自带 tmp_path 的子目录不可扫描。
+
+    使用工作区内普通 mkdir 目录，避免 pytest tmpdir 的 cleanup/chmod。
+    """
+    path = ABC_DIR / ".pytest_work" / f"case_{next(_TMP_SEQ):04d}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 try:
     from hypothesis import HealthCheck, settings
@@ -41,3 +61,6 @@ def _guard_real_data(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "A_BATCH_TABLE", guard / "批次.csv")
     monkeypatch.setattr(config, "PROVINCE_BATCH_LIST", guard / "各省批次映射.xlsx")
     monkeypatch.setattr(config, "PREVIEW_OUTPUT_DIR", guard / "preview_output")
+    monkeypatch.setattr(config, "TESTTMP_DIR", tmp_path / "_testtmp")
+    monkeypatch.setattr(config, "BASELINE_DIR", tmp_path / "_baseline")
+    monkeypatch.setenv("ABC_PROTECT_FORMAL", "1")
