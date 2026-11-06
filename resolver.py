@@ -279,7 +279,9 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
                                   normalizer.mask_text(int(sb[i]))))
     for i in np.flatnonzero(states["gender_weak"]):
         weak_items[i].append(("性别", "", str(ga[i]), str(gb[i])))
-    states["weak_items"] = np.array([tuple(x) if x else None for x in weak_items], dtype=object)
+    weak_items_arr = np.empty(len(a_pos), dtype=object)
+    weak_items_arr[:] = [tuple(x) if x else None for x in weak_items]
+    states["weak_items"] = weak_items_arr
     hard_items = [[] for _ in range(len(a_pos))]
     for gname, hard, sa, sb in group_conflicts:
         for i in np.flatnonzero(hard):

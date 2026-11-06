@@ -86,7 +86,7 @@ UNMATCH=210
 
 ```text
 1 failed
-437 passed
+439 passed
 0 errors
 ```
 
@@ -107,8 +107,7 @@ test_vec_map::test_property_vec_map_equals_scalar
 2. diagnostics.py 关键词组冲突 CSV（已接线）
 3. main.print_stats 弱冲突统计
 6. 韩山学院阶段 3 验收
-7. tests/test_weak_conflict.py
-8. tools/acceptance_cases.py --stage 3
+7. 8. tools/acceptance_cases.py --stage 3
 ```
 
 ---
