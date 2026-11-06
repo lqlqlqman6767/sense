@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import csv
 from collections import Counter
 from pathlib import Path
 
@@ -42,6 +43,14 @@ def run_one(name, input_a, input_b):
     print(name, "total", len(records))
     for stage in ("review_fallback", "review_second", "last_pair"):
         print(f"  {stage}: {cnt.get(stage, 0)}")
+    out = Path("output/_testtmp") / f"stage5_overreject_{name}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["阶段", "a_pos", "b_pos", "未放行冲突清单"])
+        for stage, ap, bp, unreleased in records:
+            w.writerow([stage, ap, bp, "|".join(unreleased)])
+    print("明细:", out)
     return records
 
 
