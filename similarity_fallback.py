@@ -10,14 +10,12 @@ def _text(v):
 
 
 def score_pair(a, b):
-    """返回 0–1 的简单相似度，仅用于回测，不改变匹配结果。"""
-    am = _text(a.get("major_name"))
-    bm = _text(b.get("major_name"))
+    """返回 0–1 的备注/批次相似度，不使用专业名称，仅用于回测。"""
     ar = _text(a.get("remark_major_core")) or _text(a.get("batch_name"))
     br = _text(b.get("remark_major_core")) or _text(b.get("batch_name"))
-    sm = SequenceMatcher(None, am, bm).ratio()
-    sr = SequenceMatcher(None, ar, br).ratio()
-    return round((sm + sr) / 2, 6)
+    if not ar or not br:
+        return 0.0
+    return round(SequenceMatcher(None, ar, br).ratio(), 6)
 
 
 def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None):
