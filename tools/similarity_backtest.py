@@ -19,7 +19,7 @@ B_COLS = ["省份", "科类", "院校", "专业名称", "专业备注", "批次"
 
 
 def _key(a, b):
-    return (str(a["院校代码"]), str(a["生源地"]), str(a["专业名称"]))
+    return (str(a["院校名称"]), str(a["生源地"]), str(a["专业名称"]))
 
 
 def run(path, out, thresholds):
@@ -27,15 +27,9 @@ def run(path, out, thresholds):
     b = pd.read_excel(path, sheet_name="BSHEET", dtype=object).fillna("")
     a = a[a["match_status"].isin(["UNMATCH", "REVIEW"])]
     b = b[b["匹配状态"] != "MATCH"]
-    matched = set()
-    for _, r in pd.read_excel(path, sheet_name="ASHEET", dtype=object).fillna("").iterrows():
-        if r["match_status"] == "MATCH":
-            matched.add((str(r["院校代码"]), str(r["生源地"]), str(r["专业名称"])))
     rows = []
     for _, ar in a.iterrows():
         key = _key(ar, None)
-        if key in matched:
-            continue
         cands = []
         for _, br in b.iterrows():
             if str(br["院校"]) != key[0] or str(br["省份"]) != key[1] or str(br["专业名称"]) != key[2]:
