@@ -227,6 +227,9 @@ CLAIM_RELEASE = {
     "plan_tag": False, "remark_tag": False, "keyword_group": False,
     "major_group": False, "major_code": False,
 }
+SIMILARITY_FALLBACK_ENABLED = False
+SIMILARITY_THRESHOLD = None
+SIMILARITY_GAP = None
 # (标准省份或 "*", 批次主体) -> 规范批次名
 BATCH_ALIAS = {
     ("*", "本科普通批"): "本科批",
