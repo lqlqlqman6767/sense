@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
+import conflict_check
 import numpy as np
 import pandas as pd
 
@@ -40,6 +41,8 @@ def _class_kind(text):
 
 
 def apply_second_pass(A_std, B_std, final, guard=None):
+    if guard is None:
+        guard = conflict_check.default_guard
     """返回 (更新后的 final, 二次匹配条数)。"""
     out = final.copy()
     used_b = set(out.loc[out["status"].eq("MATCH"), "bi"].dropna().astype(str))

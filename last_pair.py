@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+import conflict_check
+
 import pandas as pd
 
 
@@ -23,6 +25,8 @@ def _known_conflict(a, b):
 
 
 def apply_last_pair(A_std, B_std, final, guard=None):
+    if guard is None:
+        guard = conflict_check.default_guard
     """只处理 REVIEW A + 未使用 B；同组严格 1:1 才配对。
 
     用于已经没有任何其它候选、只剩一条 A 和一条 B 的情况。

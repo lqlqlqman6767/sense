@@ -6,6 +6,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
+import conflict_check
 import normalizer as nz
 
 B_ID_RE = re.compile(r"B_\d{8}")
@@ -70,6 +71,8 @@ def _unique_a(competitors, b, b_remark=""):
 
 
 def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None, guard=None):
+    if guard is None:
+        guard = conflict_check.default_guard
     """把可唯一的 U03 改为 WEAK；不满足条件的保持 REVIEW。"""
     if final.empty or B_std.empty:
         return final, 0

@@ -76,3 +76,26 @@ remedy_guard 默认 None：生产行为不变
 2. 统计拒绝明细
 3. 评估多拒绝是否改变结果
 ```
+
+---
+
+## 5. 默认 guard 接入
+
+三个补救函数在 guard=None 时已改用 conflict_check.default_guard。
+
+测试：
+
+`	ext
+1 failed / 441 passed
+`
+
+唯一失败仍是 vec_map NUL。
+
+S5 对比 S3：
+
+`	ext
+陕西变化 0 条
+辽宁变化 26 条
+`
+
+多拒绝基线：陕西 4、辽宁 39；实际默认 guard 落地后辽宁 26 条发生变化。
