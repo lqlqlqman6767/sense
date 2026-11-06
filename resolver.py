@@ -268,7 +268,7 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
         weak = a_has & b_has & ~common & (((na == 1) & (nb >= 2)) | ((nb == 1) & (na >= 2)))
         hard = a_has & b_has & ~common & ~weak
         states[f"group:{gname}"] = hard
-        group_conflicts.append((gname, hard))
+        group_conflicts.append((gname, hard, sa, sb))
         group_weaks.append((gname, weak, sa, sb))
 
     weak_items = [[] for _ in range(len(a_pos))]
@@ -280,6 +280,18 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     for i in np.flatnonzero(states["gender_weak"]):
         weak_items[i].append(("性别", "", str(ga[i]), str(gb[i])))
     states["weak_items"] = np.array([tuple(x) if x else None for x in weak_items], dtype=object)
+    hard_items = [[] for _ in range(len(a_pos))]
+    for gname, hard, sa, sb in group_conflicts:
+        for i in np.flatnonzero(hard):
+            hard_items[i].append((gname, normalizer.mask_text(int(sa[i])),
+                                  normalizer.mask_text(int(sb[i]))))
+    states["group_hard_items"] = np.array([tuple(x) if x else None for x in hard_items], dtype=object)
+    weak_group_items = [[] for _ in range(len(a_pos))]
+    for gname, weak, sa, sb in group_weaks:
+        for i in np.flatnonzero(weak):
+            weak_group_items[i].append((gname, normalizer.mask_text(int(sa[i])),
+                                        normalizer.mask_text(int(sb[i]))))
+    states["group_weak_items"] = np.array([tuple(x) if x else None for x in weak_group_items], dtype=object)
 
 
     states["remark_struct_hard"], states["remark_struct_penalty"], \
@@ -296,7 +308,7 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
     hard |= states["plan_tag"] == CONFLICT
     hard |= states["gender_hard"]
     hard |= states["remark_struct_hard"]
-    for _gname, _gc in group_conflicts:
+    for _gname, _gc, _sa, _sb in group_conflicts:
         hard |= _gc
 
     conflicts = np.empty(len(a_pos), dtype=object)
@@ -311,7 +323,7 @@ def compare_edges(A_std, B_std, a_pos, b_pos):
             names.append("gender")
         if states["remark_struct_hard"][i]:
             names.append("remark_struct")
-        for gname, gc in group_conflicts:
+        for gname, gc, _sa, _sb in group_conflicts:
             if gc[i]:
                 names.append(f"关键词组:{gname}")
         conflicts[i] = tuple(names)
