@@ -33,6 +33,7 @@ import loader
 import normalizer
 import plan_tags
 import resolver
+import unique_claim
 from assign import assign_scores
 from candidate import build_candidates
 from errors import MatchingError, OutputWriteError
@@ -268,6 +269,20 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
         final = assign_scores(final, B_std)
     outcome.final = final
     _export_group_diagnostics(A_std, B_std, final)
+    if getattr(config, "CLAIM_MODE", "off") in ("dry_run", "on"):
+        a_free = final["status"].to_numpy() != "MATCH"
+        used = set(final.loc[final["status"] == "MATCH", "bi"].dropna())
+        b_free = ~B_std["b_id"].isin(used).to_numpy()
+        release = frozenset(
+            unique_claim.conflict_check.RELEASE_KEY_TO_CLASS[k]
+            for k, v in config.CLAIM_RELEASE.items() if v
+        )
+        res = unique_claim.claim_unique(A_std, B_std, release=release,
+                                        a_free=a_free, b_free=b_free)
+        print(f"[R703认领] 可认领 {len(res.pairs)} 对")
+        if getattr(config, "CLAIM_MODE", "off") == "dry_run":
+            path = config.OUTPUT.parent / "唯一对唯一放行档复核.csv"
+            res.pairs.to_csv(path, index=False, encoding="utf-8-sig")
 
     print(f"匹配阶段总耗时: {sum(seconds.values()):.2f}s")
     return outcome
