@@ -143,6 +143,8 @@ def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None, guard=Non
             if target.empty or target.iloc[0]["status"] == "MATCH":
                 continue
             i = target.index[0]
+            if guard is not None and not guard("review_fallback", A_std, B_std, target_pos, int(b["b_pos"])):
+                continue
             out.at[i, "status"] = "MATCH"
             out.at[i, "bi"] = b["b_id"]
             out.at[i, "rule"] = "R501"

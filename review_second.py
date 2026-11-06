@@ -127,6 +127,8 @@ def apply_second_pass(A_std, B_std, final, guard=None):
         return out, 0
 
     for ap, c in assignments.items():
+        if guard is not None and not guard("review_second", A_std, B_std, ap, int(c["b_pos"])):
+            continue
         idx = out.index[out["a_pos"].eq(ap)]
         if len(idx) == 0:
             continue

@@ -57,6 +57,8 @@ def apply_last_pair(A_std, B_std, final, guard=None):
             a = A_std.iloc[ap]
             if _known_conflict(a, b):
                 continue
+            if guard is not None and not guard("last_pair", A_std, B_std, ap, int(b["b_pos"])):
+                continue
             assignments.append((ap, bp, b))
 
     if not assignments:
