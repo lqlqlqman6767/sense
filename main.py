@@ -28,9 +28,11 @@ import numpy as np
 import pandas as pd
 
 import config
+import diagnostics
 import loader
 import normalizer
 import plan_tags
+import resolver
 from assign import assign_scores
 from candidate import build_candidates
 from errors import MatchingError, OutputWriteError
@@ -201,6 +203,20 @@ def _unmatched_remark_counts(b_report):
     return counts
 
 
+def _export_group_diagnostics(A_std, B_std, final):
+    sel = final[(final["status"] == "MATCH") & final["bi"].notna()]
+    b_pos = dict(zip(B_std["b_id"], B_std["b_pos"]))
+    apos = sel["a_pos"].to_numpy(dtype=np.int64)
+    bpos = np.array([b_pos.get(x, -1) for x in sel["bi"]], dtype=np.int64)
+    keep = bpos >= 0
+    dc = diagnostics.DiagnosticsCollector()
+    if keep.any():
+        ev = resolver.compare_edges(A_std, B_std, apos[keep], bpos[keep])
+        dc.add_edges(apos[keep], np.asarray(sel["bi"], dtype=object)[keep],
+                     ev["group_hard_items"], ev["group_weak_items"])
+    dc.export_all(config.OUTPUT.parent)
+
+
 def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
     """纯内存匹配流程：不做文件 I/O，返回 MatchOutcome。"""
     seconds = {}
@@ -251,6 +267,7 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
     with stage("赋分", len(A_std), seconds):
         final = assign_scores(final, B_std)
     outcome.final = final
+    _export_group_diagnostics(A_std, B_std, final)
 
     print(f"匹配阶段总耗时: {sum(seconds.values()):.2f}s")
     return outcome
