@@ -39,7 +39,7 @@ def _class_kind(text):
     return ""
 
 
-def apply_second_pass(A_std, B_std, final):
+def apply_second_pass(A_std, B_std, final, guard=None):
     """返回 (更新后的 final, 二次匹配条数)。"""
     out = final.copy()
     used_b = set(out.loc[out["status"].eq("MATCH"), "bi"].dropna().astype(str))

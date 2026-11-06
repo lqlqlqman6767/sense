@@ -218,7 +218,7 @@ def _export_group_diagnostics(A_std, B_std, final):
     dc.export_all(config.OUTPUT.parent)
 
 
-def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
+def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, remedy_guard=None):
     """纯内存匹配流程：不做文件 I/O，返回 MatchOutcome。"""
     seconds = {}
     outcome = MatchOutcome(A_raw_rows=len(A_raw), stage_seconds=seconds)
@@ -257,9 +257,9 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None):
         finals, alloc_stats = allocate(results, index.frame)
         final = _build_final(A_std, finals, bulk)
         final, fallback_count = apply_review_fallback(
-            final, A_std, B_std, A_raw=A_scope_raw, B_raw=B_kept)
-        final, second_count = apply_second_pass(A_std, B_std, final)
-        final, last_count = apply_last_pair(A_std, B_std, final)
+            final, A_std, B_std, A_raw=A_scope_raw, B_raw=B_kept, guard=remedy_guard)
+        final, second_count = apply_second_pass(A_std, B_std, final, guard=remedy_guard)
+        final, last_count = apply_last_pair(A_std, B_std, final, guard=remedy_guard)
         print(f"[REVIEW补救] 弱匹配 {fallback_count} 条")
         print(f"[二次匹配] {second_count} 条")
         print(f"[末位一对一] {last_count} 条")

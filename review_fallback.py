@@ -69,7 +69,7 @@ def _unique_a(competitors, b, b_remark=""):
     return None, ""
 
 
-def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None):
+def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None, guard=None):
     """把可唯一的 U03 改为 WEAK；不满足条件的保持 REVIEW。"""
     if final.empty or B_std.empty:
         return final, 0
