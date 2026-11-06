@@ -104,7 +104,7 @@ test_vec_map::test_property_vec_map_equals_scalar
 
 ```text
 1. global_check 弱冲突统计
-2. diagnostics.py 关键词组冲突 CSV
+2. diagnostics.py 关键词组冲突 CSV（已接线）
 3. main.print_stats 弱冲突统计
 6. 韩山学院阶段 3 验收
 7. tests/test_weak_conflict.py
@@ -163,6 +163,6 @@ REVIEW=0
 ```text
 global_check 弱冲突统计
 main.print_stats 弱冲突统计行
-diagnostics.py 关键词组冲突 CSV
+diagnostics.py 关键词组冲突 CSV（已接线）
 ```
 
