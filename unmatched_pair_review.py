@@ -1,5 +1,5 @@
-# -*- coding: utf-8 -*-
-"""未匹配 A/B：同院校+省份+专业，按共同备注字符串做一一配对审查。"""
+﻿# -*- coding: utf-8 -*-
+"""鏈尮閰?A/B锛氬悓闄㈡牎+鐪佷唤+涓撲笟锛屾寜鍏卞悓澶囨敞瀛楃涓插仛涓€涓€閰嶅瀹℃煡銆?""
 from __future__ import annotations
 
 import csv
@@ -13,17 +13,17 @@ import normalizer as nz
 
 BASE = Path(__file__).resolve().parent
 OUT = BASE / "output"
-SOURCE = OUT / "匹配结果.xlsx"
+SOURCE = OUT / "鍖归厤缁撴灉_瀹氬悜鏍囩娴嬭瘯.xlsx"
 
 GENERIC = {
-    "普通类", "本科", "专科", "公办", "民办", "普通批", "本科批", "提前批",
-    "普通本科批", "本科普通批", "物理", "历史", "综合", "不限", "男", "女",
-    "只招男生", "只招女生", "色盲", "色弱", "口试", "语种", "学费", "住宿",
-    "校本部", "主校区", "校区", "招生", "专业", "计划", "要求", "培养",
-    "通过", "参加", "考试", "录取", "考生", "不予", "不予录取", "需参加",
-    "定向", "面向", "地区",
+    "鏅€氱被", "鏈", "涓撶", "鍏姙", "姘戝姙", "鏅€氭壒", "鏈鎵?, "鎻愬墠鎵?,
+    "鏅€氭湰绉戞壒", "鏈鏅€氭壒", "鐗╃悊", "鍘嗗彶", "缁煎悎", "涓嶉檺", "鐢?, "濂?,
+    "鍙嫑鐢风敓", "鍙嫑濂崇敓", "鑹茬洸", "鑹插急", "鍙ｈ瘯", "璇", "瀛﹁垂", "浣忓",
+    "鏍℃湰閮?, "涓绘牎鍖?, "鏍″尯", "鎷涚敓", "涓撲笟", "璁″垝", "瑕佹眰", "鍩瑰吇",
+    "閫氳繃", "鍙傚姞", "鑰冭瘯", "褰曞彇", "鑰冪敓", "涓嶄簣", "涓嶄簣褰曞彇", "闇€鍙傚姞",
+    "瀹氬悜", "闈㈠悜", "鍦板尯",
 }
-BAD = re.compile(r"(元|学费|住宿|色盲|色弱|视力|身高|体重|面试|政审|语种|口试|选科要求|计划人数|录取人数|最低分|位次|控制线)")
+BAD = re.compile(r"(鍏億瀛﹁垂|浣忓|鑹茬洸|鑹插急|瑙嗗姏|韬珮|浣撻噸|闈㈣瘯|鏀垮|璇|鍙ｈ瘯|閫夌瑕佹眰|璁″垝浜烘暟|褰曞彇浜烘暟|鏈€浣庡垎|浣嶆|鎺у埗绾?")
 
 
 def text(v):
@@ -34,12 +34,12 @@ def tokens(raw):
     s = text(raw)
     if not s:
         return []
-    s = re.sub(r"[()（）\[\]【】]", "|", s)
+    s = re.sub(r"[()锛堬級\[\]銆愩€慮", "|", s)
     out = []
-    for part in re.split(r"[|,，、;；/]+", s):
+    for part in re.split(r"[|,锛屻€?锛?]+", s):
         p = part.strip()
-        p = re.sub(r"^(?:选科要求|语种|口试|办学地点|校区|学费|计划人数|招生类型)[:：]?", "", p)
-        p = p.strip(" :：")
+        p = re.sub(r"^(?:閫夌瑕佹眰|璇|鍙ｈ瘯|鍔炲鍦扮偣|鏍″尯|瀛﹁垂|璁″垝浜烘暟|鎷涚敓绫诲瀷)[:锛歖?", "", p)
+        p = p.strip(" :锛?)
         if not (2 <= len(p) <= 80):
             continue
         if p in GENERIC or BAD.search(p):
@@ -49,7 +49,7 @@ def tokens(raw):
 
 
 def pair_group(alist, blist):
-    """组内按共同字符串总长度一一配对，B 不重复。"""
+    """缁勫唴鎸夊叡鍚屽瓧绗︿覆鎬婚暱搴︿竴涓€閰嶅锛孊 涓嶉噸澶嶃€?""
     candidates = []
     for ai, ar, at in alist:
         aset = set(at)
@@ -60,14 +60,13 @@ def pair_group(alist, blist):
             if not common:
                 continue
             score = sum(len(x) for x in common)
-            # 定向/地区/班型类字符串优先
-            bonus = sum(3 for x in common if re.search(r"(定向|面向|地区|州|县|市|区|班|项目|方向)", x))
+            # 瀹氬悜/鍦板尯/鐝瀷绫诲瓧绗︿覆浼樺厛
+            bonus = sum(3 for x in common if re.search(r"(瀹氬悜|闈㈠悜|鍦板尯|宸瀨鍘縷甯倈鍖簗鐝瓅椤圭洰|鏂瑰悜)", x))
             candidates.append({
                 "ai": ai, "bi": bi, "score": score + bonus,
                 "common": common[:6],
             })
-    # 高分优先，A/B 都只能出现一次
-    used_a, used_b, pairs = set(), set(), []
+    # 楂樺垎浼樺厛锛孉/B 閮藉彧鑳藉嚭鐜颁竴娆?    used_a, used_b, pairs = set(), set(), []
     for c in sorted(candidates, key=lambda x: (-x["score"], x["ai"], x["bi"])):
         if c["ai"] in used_a or c["bi"] in used_b:
             continue
@@ -80,17 +79,17 @@ def pair_group(alist, blist):
 def main():
     a = pd.read_excel(SOURCE, sheet_name="ASHEET", dtype=object)
     b = pd.read_excel(SOURCE, sheet_name="BSHEET", dtype=object)
-    a = a[a["match_status"].isin(["UNMATCH", "REVIEW"]) & a["专业备注"].notna()].copy()
-    b = b[b["匹配状态"].eq("未匹配") & b["专业备注"].notna()].copy()
+    a = a[a["match_status"].isin(["UNMATCH", "REVIEW"]) & a["涓撲笟澶囨敞"].notna()].copy()
+    b = b[b["鍖归厤鐘舵€?].eq("鏈尮閰?) & b["涓撲笟澶囨敞"].notna()].copy()
     for df, scol, pcol, mcol in (
-        (a, "院校名称", "生源地", "专业名称"),
-        (b, "院校", "省份", "专业名称"),
+        (a, "闄㈡牎鍚嶇О", "鐢熸簮鍦?, "涓撲笟鍚嶇О"),
+        (b, "闄㈡牎", "鐪佷唤", "涓撲笟鍚嶇О"),
     ):
         df["_s"] = df[scol].map(nz.norm_school)
-        df["_p"] = df[pcol].map(nz.norm_province if scol == "院校名称" else nz.norm_province_name)
+        df["_p"] = df[pcol].map(nz.norm_province if scol == "闄㈡牎鍚嶇О" else nz.norm_province_name)
         df["_m"] = df[mcol].map(nz.split_major_name).map(lambda x: x[0] if x else None)
-        df["_r"] = df["专业备注"].map(text)
-        df["_t"] = df["专业备注"].map(tokens)
+        df["_r"] = df["涓撲笟澶囨敞"].map(text)
+        df["_t"] = df["涓撲笟澶囨敞"].map(tokens)
 
     ag = defaultdict(list)
     for idx, row in a.iterrows():
@@ -118,48 +117,48 @@ def main():
                 if len(st["examples"]) < 2:
                     st["examples"].append((ar, br))
             rows.append({
-                "A专业备注": ar["专业备注"],
-                "B专业备注": br["专业备注"],
-                "A编号": ar["编号"],
+                "A涓撲笟澶囨敞": ar["涓撲笟澶囨敞"],
+                "B涓撲笟澶囨敞": br["涓撲笟澶囨敞"],
+                "A缂栧彿": ar["缂栧彿"],
                 "B_ID": br["b_id"],
-                "A院校": ar["院校名称"],
-                "A生源地": ar["生源地"],
-                "A专业": ar["专业名称"],
-                "A状态": ar["match_status"],
-                "B院校": br["院校"],
-                "B省份": br["省份"],
-                "B专业": br["专业名称"],
-                "共同字符串": " | ".join(common),
-                "建议关键词": " | ".join(new_kw),
-                "配对分": p["score"],
+                "A闄㈡牎": ar["闄㈡牎鍚嶇О"],
+                "A鐢熸簮鍦?: ar["鐢熸簮鍦?],
+                "A涓撲笟": ar["涓撲笟鍚嶇О"],
+                "A鐘舵€?: ar["match_status"],
+                "B闄㈡牎": br["闄㈡牎"],
+                "B鐪佷唤": br["鐪佷唤"],
+                "B涓撲笟": br["涓撲笟鍚嶇О"],
+                "鍏卞悓瀛楃涓?: " | ".join(common),
+                "寤鸿鍏抽敭璇?: " | ".join(new_kw),
+                "閰嶅鍒?: p["score"],
             })
 
-    rows.sort(key=lambda r: (-r["配对分"], r["A编号"], r["B_ID"]))
+    rows.sort(key=lambda r: (-r["閰嶅鍒?], r["A缂栧彿"], r["B_ID"]))
     summary = []
     for kw, st in sorted(kwmeta.items(), key=lambda kv: (-kv[1]["pairs"], kv[0])):
         ar, br = st["examples"][0]
         summary.append({
-            "关键词": kw, "候选配对数": st["pairs"],
-            "示例A": f"{ar['院校名称']} / {ar['专业名称']} / {ar['专业备注']}",
-            "示例B": f"{br['院校']} / {br['专业名称']} / {br['专业备注']}",
+            "鍏抽敭璇?: kw, "鍊欓€夐厤瀵规暟": st["pairs"],
+            "绀轰緥A": f"{ar['闄㈡牎鍚嶇О']} / {ar['涓撲笟鍚嶇О']} / {ar['涓撲笟澶囨敞']}",
+            "绀轰緥B": f"{br['闄㈡牎']} / {br['涓撲笟鍚嶇О']} / {br['涓撲笟澶囨敞']}",
         })
 
-    stem = "未匹配_同专业共同备注_配对"
+    stem = "鏈尮閰峗鍚屼笓涓氬叡鍚屽娉╛閰嶅"
     with (OUT / f"{stem}.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["A专业备注", "B专业备注"])
+        w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["A涓撲笟澶囨敞", "B涓撲笟澶囨敞"])
         w.writeheader(); w.writerows(rows)
-    with (OUT / f"{stem}_关键词.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(summary[0]) if summary else ["关键词"])
+    with (OUT / f"{stem}_鍏抽敭璇?csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(summary[0]) if summary else ["鍏抽敭璇?])
         w.writeheader(); w.writerows(summary)
 
-    # 用户要求两列：A专业备注 / B专业备注；同时保留编号便于核查
-    if rows:
+    # 鐢ㄦ埛瑕佹眰涓ゅ垪锛欰涓撲笟澶囨敞 / B涓撲笟澶囨敞锛涘悓鏃朵繚鐣欑紪鍙蜂究浜庢牳鏌?    if rows:
         pair_df = pd.DataFrame(rows)
         pair_df.to_excel(OUT / f"{stem}.xlsx", index=False)
     print(f"A={len(a)} B={len(b)} groups={groups} pairs={len(rows)} keywords={len(summary)}")
     for r in summary[:40]:
-        print(r["候选配对数"], r["关键词"])
+        print(r["鍊欓€夐厤瀵规暟"], r["鍏抽敭璇?])
 
 
 if __name__ == "__main__":
     main()
+

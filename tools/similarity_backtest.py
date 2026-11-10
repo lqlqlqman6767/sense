@@ -14,7 +14,7 @@ if str(BASE) not in sys.path:
 
 import similarity_fallback  # noqa: E402
 
-A_COLS = ["生源地", "科类", "院校代码", "专业名称", "专业备注", "批次", "编号"]
+A_COLS = ["生源地", "科类", "院校代码", "院校名称", "专业名称", "专业备注", "批次", "编号"]
 B_COLS = ["省份", "科类", "院校", "专业名称", "专业备注", "批次", "b_id", "匹配状态"]
 
 
@@ -26,7 +26,7 @@ def run(path, out, thresholds):
     a = pd.read_excel(path, sheet_name="ASHEET", dtype=object).fillna("")
     b = pd.read_excel(path, sheet_name="BSHEET", dtype=object).fillna("")
     a = a[a["match_status"].isin(["UNMATCH", "REVIEW"])]
-    b = b[b["匹配状态"] != "MATCH"]
+    b = b[~b["匹配状态"].astype(str).str.contains("已匹配|MATCH", na=False)]
     rows = []
     for _, ar in a.iterrows():
         key = _key(ar, None)
@@ -53,7 +53,10 @@ def run(path, out, thresholds):
                 row = {c: ar[c] for c in A_COLS}
                 row.update({"score": score, "score_rank": rank, "gap": round(gap, 6),
                             "threshold": th, "B_ID": bid, "gap_ok": gap > 0.15,
-                            "decision": "MATCH" if gap > 0.15 else "REVIEW"})
+                            "decision": "MATCH" if gap > 0.15 else "REVIEW",
+                            "B_院校": br["院校"], "B_省份": br["省份"], "B_科类": br["科类"],
+                            "B_专业名称": br["专业名称"], "B_专业备注": br["专业备注"],
+                            "B_批次": br["批次"], "B_匹配状态": br["匹配状态"]})
                 rows.append(row)
     pd.DataFrame(rows).to_csv(out, index=False, encoding="utf-8-sig")
     print(f"{path} -> {out} rows={len(rows)}")
