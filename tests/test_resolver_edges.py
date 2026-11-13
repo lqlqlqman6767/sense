@@ -35,6 +35,8 @@ def test_states_and_key_code(monkeypatch):
         ["本科", "物理类", "01", "C1", False, None, None, 1],
         ["专科", nan, "", nan, True, None, None, 2],
     ])
+    A["batch_nature"] = ["普通类", "普通类"]
+    B["batch_nature"] = ["普通类", "提前批"]
     s = resolver.compare_edges(A, B, [0, 1], [0, 1])
     assert list(s["layer"]) == [1, -1]
     assert list(s["subject"]) == [1, 0]
@@ -46,9 +48,9 @@ def test_states_and_key_code(monkeypatch):
     assert s["conflicts"][0] is None and s["conflicts"][1] == ("layer", "batch")
 
     k = resolver.encode_keys(s)
-    assert k["key_code"][0] == 12 * 15 + 4 * 2 + 2 + 1
+    # v3 核心证据只含 专业代码/选科/专业组：4*subject + 2*group + code
+    assert k["key_code"][0] == 7
     assert k["core_rule"][0] == "R401"
-    assert k["key_code"][0] <= 191
 
 
 def _soft_conflict_pair():

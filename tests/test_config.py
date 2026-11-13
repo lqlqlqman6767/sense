@@ -28,8 +28,8 @@ def test_resolve_path_relative_and_absolute(tmp_path):
 
 
 def test_column_maps():
-    assert len(config.A_COLUMNS) == 11
-    assert len(config.B_COLUMNS) == 15
+    assert len(config.A_COLUMNS) == 10
+    assert len(config.B_COLUMNS) == 14
     assert len(set(config.A_COLUMNS.values())) == len(config.A_COLUMNS)
     assert len(set(config.B_COLUMNS.values())) == 14
 

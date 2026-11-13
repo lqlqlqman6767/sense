@@ -46,11 +46,11 @@ def _b_kept(rows):
 
 B_MIXED_ROWS = [
     {"province": "河北省", "batch": "本科批(物理)-蒙授", "subject": "物理", "layer_secondary": "本科",
-     "remark_major": "中外合作办学", "remark_batch": "联合培养", "remark_plan": "非定向",
+     "remark_major": "中外合作办学", "remark_batch": "联合培养",
      "major_group": "第01组", "major_code": "030101.0", "最低分": "612", "major_name": "法学（中外合作）"},
     {"province": "浙江", "batch": "一段", "subject": "物理", "最低分": 0, "最高分": "暂无"},
     {"province": "香港特别行政区", "batch": "本科批", "subject": "物理"},
-    {"province": "新疆维吾尔自治区", "batch": "特殊类型招生", "subject": "文科", "remark_plan": "定向"},
+    {"province": "新疆维吾尔自治区", "batch": "特殊类型招生", "subject": "文科"},
     {"province": "四川", "batch": None, "layer_primary": "高职", "layer_secondary": "本科"},
     {"province": "河北", "batch": "专科批", "subject": "综合", "layer_primary": "本科"},
     {"province": "四川省", "batch": "本科批次B段", "subject": "不限", "remark_major": "国家专项计划"},
@@ -152,11 +152,11 @@ def test_split_scope_prints_unless_silenced(capsys):
 
 A_MIXED_ROWS = [
     {"province": "130000", "batch": "1", "subject": "物理", "major_group": "第01组",
-     "remark_major": "中外合作办学", "remark_plan": "非定向", "remark_direction": "蒙授",
+     "remark_major": "中外合作办学", "remark_direction": "蒙授",
      "remark_group": "联合培养", "major_code": "030101.0"},
     {"province": "130000", "batch": "2", "subject": "综合"},
     {"province": "330000", "batch": "1", "subject": "历史"},
-    {"province": "510000", "batch": "1", "remark_plan": "定向"},        # 批次备注片段 蒙授 -> 民族类
+    {"province": "510000", "batch": "1"},        # 批次备注片段 蒙授 -> 民族类
     {"province": "650000.0", "batch": "3.0"},
     {"province": "130000", "batch": "10001"},                          # 查不到
     {"province": "130000", "batch": None},                             # batch_type 缺失，不算查不到
@@ -219,17 +219,17 @@ def test_normalize_a_matches_scalar_functions(a_batch, legal):
             assert std.at[i, col] == value, (i, col, std.at[i, col], value)
         mask = nz.or_masks(
             *(nz.tag_mask(nz.norm_text(row[A_COL[k]]))
-              for k in ("remark_major", "remark_plan", "remark_direction", "remark_group")),
-            nz.tag_mask(frags), nz.tag_mask(body))
+              for k in ("remark_major", "remark_direction", "remark_group")))
         assert std.at[i, "remark_mask"] == mask, i
+        assert bool(std.at[i, "collect"]) is False
 
 
 def test_normalize_a_six_remark_sources_or_together(a_batch, legal):
     std, _ = nz.normalize_a(_a_scope(), a_batch, legal, verbose=False)
     assert std["remark_mask"].dtype == object
     assert set(nz.mask_to_tags(std.at[0, "remark_mask"])) == {"中外合作", "中外合作办学", "民族类", "联合培养"}   # “非定向”被否定
-    assert "民族类" in nz.mask_to_tags(std.at[3, "remark_mask"])      # 来自批次备注片段“蒙授”
-    assert "定向" in nz.mask_to_tags(std.at[3, "remark_mask"])
+    # S02：A 批次来源已隔离，批次备注“蒙授”不再进入关键词/结构化证据
+    assert nz.mask_to_tags(std.at[3, "remark_mask"]) == []
 
 
 def test_normalize_a_report_counts_partition_and_zero_printing(a_batch, legal):
@@ -347,7 +347,6 @@ def test_normalize_b_matches_scalar_functions(legal):
         mask = nz.or_masks(
             nz.tag_mask(nz.norm_text(row[B_COL["remark_major"]])),
             nz.tag_mask(merged),
-            nz.tag_mask(nz.norm_text(row[B_COL["remark_plan"]])),
             nz.tag_mask(body))
         assert std.at[i, "remark_mask"] == mask, i
         for src, out in config.SCORE_COLUMNS:
@@ -364,7 +363,7 @@ def test_normalize_b_three_level_layer_fill(legal):
         {"batch": "特殊类型招生", "layer_primary": "", "layer_secondary": ""},     # 全空
         {"batch": "本科批", "layer_primary": "高职", "layer_secondary": None},
     ]), legal, verbose=False)
-    assert list(std["layer"]) == ["专科", "本科", "专科", "本科", "本科"]
+    assert list(std["layer"]) == ["本科", "本科", "专科", "本科", "专科"]
 
 
 def test_normalize_b_scores_are_float_with_nan_for_missing_and_zero(legal):
@@ -380,15 +379,14 @@ def test_normalize_b_scores_are_float_with_nan_for_missing_and_zero(legal):
 
 def test_normalize_b_remark_mask_is_or_of_four_sources(legal):
     std, _ = nz.normalize_b(_b_kept([
-        {"remark_major": "中外合作", "remark_batch": "联合培养", "remark_plan": "定向", "batch": "本科批地方专项计划"},
+        {"remark_major": "中外合作", "remark_batch": "联合培养", "batch": "本科批地方专项计划"},
         {"remark_major": "中", "remark_batch": "外合作"},                    # 不跨来源
-        {"remark_plan": "非定向"},
         {"batch": "本科批(预科)"},                                            # 括号片段进入合并批次备注
     ]), legal, verbose=False)
     tags = [set(nz.mask_to_tags(m)) for m in std["remark_mask"]]
-    assert tags[0] == {"中外合作", "联合培养", "定向", "地方专项"}
-    assert tags[1] == set() and tags[2] == set()
-    assert tags[3] == {"预科"}
+    assert tags[0] == {"中外合作", "联合培养", "地方专项"}
+    assert tags[1] == set()
+    assert tags[2] == {"预科"}
 
 
 def test_normalize_b_report(legal):
@@ -411,15 +409,14 @@ def test_normalize_b_report(legal):
 
 def test_normalize_b_remark_hits_units(legal):
     _std, rep = nz.normalize_b(_b_kept([
-        {"remark_major": "中外合作", "remark_plan": "非定向", "remark_batch": "xx", "batch": "本科批(蒙授)"},
-        {"remark_major": "中外合作", "remark_plan": "", "remark_batch": None, "batch": "本科批"},
+        {"remark_major": "中外合作", "remark_batch": "xx", "batch": "本科批(蒙授)"},
+        {"remark_major": "中外合作", "remark_batch": None, "batch": "本科批"},
     ]), legal, verbose=False)
     hits = rep.remark_hits
     assert hits[("中外合作", True)] == 2
-    assert hits[("非定向", False)] == 1                                   # “非”否定前缀 -> 未命中
     assert hits[("xx", False)] == 1                                       # 合并批次备注的第一个片段
     assert hits[("蒙授", True)] == 1                                      # 括号片段
-    assert sum(hits.values()) == 5
+    assert sum(hits.values()) == 4
 
 
 def test_normalize_b_report_print_format(legal, capsys):

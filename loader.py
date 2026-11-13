@@ -37,7 +37,7 @@ def _resolve_engine(engine):
     return engine
 
 
-def read_table(path, sheet=0, engine=None) -> pd.DataFrame:
+def read_table(path, sheet=0, engine=None, strip_headers=True) -> pd.DataFrame:
     """读取 Excel/CSV，所有单元格保留原始值（dtype=object，空值为 ""）。
 
     CSV 使用 config.INPUT_A_ENCODING；失败统一抛 InputError。
@@ -67,7 +67,8 @@ def read_table(path, sheet=0, engine=None) -> pd.DataFrame:
     except Exception as e:  # noqa: BLE001 - 统一包装
         raise fail(f"{type(e).__name__}: {e}") from e
 
-    df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
+    if strip_headers:
+        df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
     kind = "CSV" if abs_path.suffix.lower() == ".csv" else "Excel"
     print(f"[读取] {abs_path.name} | {kind} | 原始数据行数={len(df)}")
     return df
@@ -145,6 +146,9 @@ def check_columns(df: pd.DataFrame, mapping: dict, table: str) -> list:
             print(f"[警告] B 表缺少列：{real_s}，跳过该项过滤")
             continue
         if real_s in present:
+            continue
+        if table == "A" and std == "batch":
+            # Req3：A 批次列不参与匹配，缺失不警告、不作为必需、不补到原输出
             continue
         print(f"[警告] {table} 表缺少列：标准字段={std} 真实列名={real_s}")
         df[real_s] = ""
@@ -374,3 +378,53 @@ def read_province_batch_list(path, sheet=None):
     if missing:
         return unavailable("缺少列：" + "、".join(missing))
     return df[cols].copy()
+
+
+def _normalized_headers(columns):
+    return [str(c).strip() if c is not None else "" for c in columns]
+
+
+def validate_input_contract(a_columns, b_columns):
+    """Req10：读取原始表头后、任何过滤/标准化/写出前集中校验输入契约。
+
+    - A/B 表头与配置列名都 strip 后逐字符比较；
+    - 一次列出全部缺失项（A 表/B 表 + 列名）；
+    - A 原始表头与 7 个原因列 / 3 个新列重名时列出全部重名；
+    - 仅读入参，不修改 DataFrame、不写任何文件。
+    """
+    a_headers = _normalized_headers(a_columns)
+    b_headers = _normalized_headers(b_columns)
+    a_present, b_present = set(a_headers), set(b_headers)
+    for label, headers in (("A", a_headers), ("B", b_headers)):
+        dup = sorted({h for h in headers if headers.count(h) > 1})
+        if dup:
+            raise FatalDataError(
+                f"输入契约校验失败：{label} 表头去空白后重名，无法确定原始列对应：{dup}")
+
+    missing = []
+    for col in config.INPUT_REQUIRED_A_COLUMNS:
+        name = str(col).strip()
+        if not name:
+            missing.append("A 表：配置列名为空")
+        elif name not in a_present:
+            missing.append(f"A 表：{name}")
+    for col in config.INPUT_REQUIRED_B_COLUMNS:
+        name = str(col).strip()
+        if not name:
+            missing.append("B 表：配置列名为空")
+        elif name not in b_present:
+            missing.append(f"B 表：{name}")
+
+    reserved = {str(c).strip() for c in config.OUTPUT_RESERVED_A_COLUMNS}
+    collisions = [c for c in a_headers if c in reserved]
+    # 去重且保持稳定顺序
+    collisions = list(dict.fromkeys(collisions))
+
+    if missing or collisions:
+        lines = ["输入契约校验失败（Requirement 10）："]
+        if missing:
+            lines.append("- 缺少必需列：" + "、".join(missing))
+        if collisions:
+            lines.append("- A 表原始列与输出保留列重名：" + "、".join(f"A 表：{c}" for c in collisions))
+        raise FatalDataError("\n".join(lines))
+    return True

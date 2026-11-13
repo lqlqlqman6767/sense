@@ -43,7 +43,7 @@ def test_missing_columns_warn_and_empty(capsys):
     B = _b([["001", "河北"]], cols=["院校ID", "省份"])
     out = pv.build_preview_frame(B, _table(), None)
     warned = capsys.readouterr().out
-    assert warned.count("[警告]") == 4
+    assert warned.count("[警告]") == 3
     assert list(out.columns) == ["院校ID", "省份"] + list(pv.PREVIEW_APPEND_COLUMNS)
     assert out.loc[0, "原批次"] == "" and out.loc[0, "批次核查结果"] == "空"
 

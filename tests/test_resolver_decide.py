@@ -17,38 +17,39 @@ def _a(**kw):
 
 
 def test_r601_batch_only_better():
-    a = _a(early="否", segment="A", remark_mask=1)
-    b1 = {"b_id": "B_1", "early": "否", "segment": "B", "remark_mask": 1}   # 备注M 批次C
-    b2 = {"b_id": "B_2", "early": "否", "segment": "A", "remark_mask": 0}   # 备注U 批次M
+    a = _a(batch_nature="普通类", remark_mask=0)
+    b1 = {"b_id": "B_1", "batch_nature": "普通类", "remark_mask": 0}   # 批次M
+    b2 = {"b_id": "B_2", "remark_mask": 0}                             # 批次U
     r = resolve_one(a, [b1, b2])
-    assert (r.status, r.bi, r.rule, r.level) == ("MATCH", "B_2", "R101", "NORMAL")
+    assert (r.bi, r.rule, r.level) == ("B_1", "R601", "WEAK")
 
 
 def test_r501_remark_only_better():
-    a = _a(early="否", remark_mask=1)
+    a = _a(remark_mask=1)
     b1 = {"b_id": "B_1", "remark_mask": 1}                 # 备注M 批次U
-    b2 = {"b_id": "B_2", "early": "否", "remark_mask": 0}  # 备注U 批次M
+    b2 = {"b_id": "B_2", "remark_mask": 0}                 # 备注U 批次U
     r = resolve_one(a, [b2, b1])
     assert (r.bi, r.rule, r.level) == ("B_1", "R501", "WEAK")
 
 
 def test_r602_both_better():
-    a = _a(early="否", remark_mask=1)
-    b1 = {"b_id": "B_1", "early": "否", "remark_mask": 1}
+    a = _a(batch_nature="普通类", remark_mask=1)
+    b1 = {"b_id": "B_1", "batch_nature": "普通类", "remark_mask": 1}
     b2 = {"b_id": "B_2", "remark_mask": 0}
     r = resolve_one(a, [b1, b2])
     assert (r.bi, r.rule, r.level) == ("B_1", "R602", "WEAK")
 
 
 def test_r201_decided_by_hard_keys():
-    a = _a(subject="物理类", major_group="1", early="否", remark_mask=1)
+    a = _a(subject="物理类", major_group="1", batch_nature="普通类", remark_mask=1)
     b1 = {"b_id": "B_1", "subject": "物理类"}
-    b2 = {"b_id": "B_2", "major_group": "1", "early": "否", "remark_mask": 1}
+    b2 = {"b_id": "B_2", "major_group": "1", "batch_nature": "普通类", "remark_mask": 1}
     r = resolve_one(a, [b1, b2])
-    assert (r.bi, r.rule, r.level) == ("B_2", "R301", "STRONG")
+    # v3：科类优先于专业组，B_1 胜出
+    assert (r.bi, r.rule, r.level) == ("B_1", "R201", "STRONG")
     assert "辅助证据消歧" not in r.risk
-    assert r.evidence == {"subject": False, "major_group": True, "batch": True,
-                          "remark": True, "code": False}
+    assert r.evidence == {"subject": True, "major_group": False, "batch": False,
+                          "remark": False, "code": False}
     assert [len(g) for g in r.priority] == [1, 1]
 
 
@@ -65,7 +66,7 @@ def test_u04_all_hard_conflict_sorted_by_b_id(monkeypatch):
                         {"b_id": "B_1", "layer": "专科", "subject": "历史类"}])
     assert (r.status, r.reason, r.bi) == ("UNMATCH", "U04", None)
     assert r.diagnostics.conflicts == (
-        ("B_1", ("layer", "subject", "batch")), ("B_2", ("layer", "batch")))
+        ("B_1", ("layer", "subject")), ("B_2", ("layer",)))
 
 
 def test_hard_conflict_candidate_dropped_not_u04(monkeypatch):

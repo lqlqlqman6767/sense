@@ -38,12 +38,15 @@ def claim_unique(A_std, B_std, release=frozenset(), a_free=None, b_free=None):
     if b_free is not None:
         pair = pair[np.asarray(b_free)[pair["b_pos"].to_numpy()]]
     out = []
-    for r in pair.itertuples(index=False):
-        c = conflict_check.check_pair(A_std, B_std, int(r.a_pos), int(r.b_pos),
-                                      release=release, scope="claim")
+    a_pos_arr = pair["a_pos"].to_numpy(dtype=np.int64)
+    b_pos_arr = pair["b_pos"].to_numpy(dtype=np.int64)
+    checks = conflict_check.check_pairs(A_std, B_std, a_pos_arr, b_pos_arr,
+                                        release=release, scope="claim")
+    for (a_pos, b_pos, b_id), c in zip(
+            pair[["a_pos", "b_pos", "b_id"]].itertuples(index=False, name=None), checks):
         if c.ok:
-            out.append({"a_pos": int(r.a_pos), "b_pos": int(r.b_pos),
-                        "b_id": r.b_id, "released": c.released})
-            a_mask[int(r.a_pos)] = True
-            b_mask[int(r.b_pos)] = True
+            out.append({"a_pos": int(a_pos), "b_pos": int(b_pos),
+                        "b_id": b_id, "released": c.released})
+            a_mask[int(a_pos)] = True
+            b_mask[int(b_pos)] = True
     return ClaimResult(pd.DataFrame(out), a_mask, b_mask)

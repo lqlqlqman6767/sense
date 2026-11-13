@@ -16,16 +16,15 @@ def _base(**kw):
     return r
 
 
-def test_group_one_to_many_weak():
+def test_group_one_to_many_hard():
+    # v3 F05：同组不同标签即硬互斥，一对多不再降弱。
     a = _base(remark_mask=_tag("与江门职业技术学院协同培养"))
     b = _base(b_id="B_1",
               remark_mask=_tag("与广东机电职业技术学院协同培养") |
                           _tag("与中山火炬职业技术学院协同培养"))
     r = resolver.resolve_one(a, [b])
-    assert (r.status, r.reason) == ("REVIEW", "U02")
-    assert r.diagnostics.weak
-    assert r.diagnostics.weak[0][0] == "关键词组一对多"
-    assert r.diagnostics.weak[0][1] == "合作学校"
+    assert (r.status, r.reason) == ("UNMATCH", "U04")
+    assert any("关键词组" in str(f) for f in (r.diagnostics.conflicts[0][1] or ()))
 
 
 def test_group_one_to_one_different_hard():

@@ -24,10 +24,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RULE_PATH = os.path.join(BASE_DIR, r"规则表/各省份升学路径细分.xlsx")
 
 # 支持：单个文件 或 目录
-INPUT_PATH = r"D:\2026年全国招生计划合并-0915.xlsx"
+INPUT_PATH = r"D:\广东四川安徽.xlsx"
 # 说明：原版把 OUTPUT_DIR 当“输出目录”用（os.makedirs + join），这里保持同样的语义，
 # 产物落盘位置与原来完全一致，不改动。
-OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\26招生计划打标版.xlsx"
+OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版.xlsx"
 
 # ---- 输出开关 ----
 # 开关A：是否写回/显示“专业全称”列（只影响输出列，不影响内部用于匹配的合成文本）
@@ -58,6 +58,44 @@ DB_COL_SPARES = ["专业组备注", "", "批次", "", ""]
 # 写回列
 DB_COL_MAJOR_FULLNAME = "专业全称"
 OUT_COL_HITS = "原文字段"
+
+# =========================================================================
+# 附加列开关：国标代码 / 批次类型（一次扫描同时产出三列）
+# =========================================================================
+SW_ADD_STANDARD_CODE = True   # 追加「国标代码」列（插在“专业名称”右边）
+SW_ADD_BATCH_TYPE = True      # 追加「批次类型」列（插在“批次”右边）
+
+OUT_COL_STANDARD_CODE = "国标代码"
+OUT_COL_BATCH_TYPE = "批次类型"
+
+# 国标专业目录（单表）
+STANDARD_CODE_TABLE_PATH = (
+    r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-11"
+    r"\本-专科-高职本科_专业目录_0320(0430更新)_含非标专业.xlsx"
+)
+STD_COL_LEVEL = "专业层次"
+STD_COL_NAME = "专业名称"
+STD_COL_CLASS = "专业类"
+STD_COL_CODE = "国标代码"
+STD_COL_CLASS_CODE = "国标类代码"
+
+# 批次名称映射（两张表：Sheet1 带科类，Sheet2 只有省份+批次）
+BATCH_TYPE_TABLE_PATH = (
+    r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-11"
+    r"\提前批批次名称.xlsx"
+)
+BATCH_SHEET_FULL_KEY = "Sheet1"     # 键：省份 + 科类 + 批次
+BATCH_SHEET_PROV_KEY = "Sheet2"     # 键：省份 + 批次（兜底）
+BATCH_COL_PROV = "省份"
+BATCH_COL_SUBJECT = "科类"
+BATCH_COL_BATCH = "批次"
+BATCH_COL_TYPE = "批次类型"
+BATCH_SHEET2_COL_BATCH = "batch_name"
+
+# A 表（招生计划）里对应的列名：省份在 A 表叫「生源地」
+BATCH_A_PROV = DB_COL_PROVINCE
+BATCH_A_SUBJECT = "科类"
+BATCH_A_BATCH = "批次"
 
 # ---- 中外合作 JSON 兜底逻辑 ----
 ENABLE_REMOVE_ZHONGWAI_BY_SCHOOL_JSON = True
@@ -1288,6 +1326,90 @@ def load_rule_rows(path: str) -> list[tuple]:
 
 
 # =========================================================================
+# 六点五、国标代码 / 批次类型 查找表
+# =========================================================================
+
+class ExtraLookups:
+    """三张查找表，全部常驻内存（合计几千个键，几 MB）。"""
+
+    __slots__ = ("std_by_name", "std_by_class", "batch_by_full", "batch_by_prov")
+
+    def __init__(self):
+        self.std_by_name: dict[tuple, str] = {}
+        self.std_by_class: dict[tuple, str] = {}
+        self.batch_by_full: dict[tuple, str] = {}
+        self.batch_by_prov: dict[tuple, str] = {}
+
+
+LOOKUPS = ExtraLookups()
+
+
+def load_standard_code_table(path: str) -> None:
+    """国标专业目录 → 两个字典（与 国标代码.py 的建表逻辑完全一致）。"""
+    import pandas as pd
+
+    df = pd.read_excel(path, dtype=str)
+    df.columns = [str(c).strip() for c in df.columns]
+    for c in (STD_COL_LEVEL, STD_COL_NAME, STD_COL_CLASS, STD_COL_CODE, STD_COL_CLASS_CODE):
+        if c not in df.columns:
+            raise ValueError(f"国标目录缺少列：{c}，实际列：{list(df.columns)}")
+        df[c] = df[c].fillna("").astype(str).str.strip()
+
+    b1 = df[df[STD_COL_NAME] != ""]
+    LOOKUPS.std_by_name = (
+        b1.groupby([STD_COL_LEVEL, STD_COL_NAME], sort=False)[STD_COL_CODE]
+          .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
+          .to_dict()
+    )
+
+    b2 = df[df[STD_COL_CLASS] != ""].copy()
+    b2["_code"] = b2[STD_COL_CLASS_CODE].where(b2[STD_COL_CLASS_CODE] != "", b2[STD_COL_CODE])
+    LOOKUPS.std_by_class = (
+        b2.groupby([STD_COL_LEVEL, STD_COL_CLASS], sort=False)["_code"]
+          .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
+          .to_dict()
+    )
+    print(f"[INFO] 国标目录：名称键 {len(LOOKUPS.std_by_name)}，专业类键 {len(LOOKUPS.std_by_class)}")
+
+
+def load_batch_type_table(path: str) -> None:
+    """批次名称映射 → 两个字典（Sheet1 省份+科类+批次，Sheet2 省份+批次兜底）。"""
+    import pandas as pd
+
+    xl = pd.ExcelFile(path)
+    if BATCH_SHEET_FULL_KEY in xl.sheet_names:
+        s1 = pd.read_excel(path, sheet_name=BATCH_SHEET_FULL_KEY, dtype=str)
+        s1.columns = [str(c).strip() for c in s1.columns]
+        for c in (BATCH_COL_PROV, BATCH_COL_SUBJECT, BATCH_COL_BATCH, BATCH_COL_TYPE):
+            if c not in s1.columns:
+                raise ValueError(f"批次表 {BATCH_SHEET_FULL_KEY} 缺少列：{c}")
+            s1[c] = s1[c].fillna("").astype(str).str.strip()
+        b1 = s1[s1[BATCH_COL_TYPE] != ""]
+        LOOKUPS.batch_by_full = (
+            b1.groupby([BATCH_COL_PROV, BATCH_COL_SUBJECT, BATCH_COL_BATCH], sort=False)[BATCH_COL_TYPE]
+              .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
+              .to_dict()
+        )
+
+    if BATCH_SHEET_PROV_KEY in xl.sheet_names:
+        s2 = pd.read_excel(path, sheet_name=BATCH_SHEET_PROV_KEY, dtype=str)
+        s2.columns = [str(c).strip() for c in s2.columns]
+        for c in (BATCH_COL_PROV, BATCH_SHEET2_COL_BATCH, BATCH_COL_TYPE):
+            if c not in s2.columns:
+                raise ValueError(f"批次表 {BATCH_SHEET_PROV_KEY} 缺少列：{c}")
+            s2[c] = s2[c].fillna("").astype(str).str.strip()
+        b2 = s2[s2[BATCH_COL_TYPE] != ""]
+        LOOKUPS.batch_by_prov = (
+            b2.groupby([BATCH_COL_PROV, BATCH_SHEET2_COL_BATCH], sort=False)[BATCH_COL_TYPE]
+              .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
+              .to_dict()
+        )
+
+    print(f"[INFO] 批次映射：Sheet1 键 {len(LOOKUPS.batch_by_full)}，"
+          f"Sheet2 键 {len(LOOKUPS.batch_by_prov)}")
+
+
+# =========================================================================
 # 七、流式 XLSX 读写层
 # =========================================================================
 
@@ -1561,17 +1683,26 @@ def decode_value(v) -> str:
 
 REQUIRED_COLS = (DB_COL_PROVINCE, DB_COL_MAJOR_NAME, DB_COL_MAJOR_DIR, DB_COL_MAJOR_REMARK)
 
+# 行内单元格引用的列字母重排（往表中间插列时用）
+_SHIFT_PAT = re.compile(rb'<c r="([A-Z]+)(\d+)"')
+
 
 class ExtraCol:
-    """要追加到输出表末尾的列。kind: full / agg / label / hits"""
+    """输出列。kind: agg / label / hits / full / std_code / batch_type
 
-    __slots__ = ("kind", "name", "index", "ref_prefix")
+    insert_after 不为 None 表示“插进表中间”，值为原表列号；
+    next_letters 是插入点之后按最终列号升序的列字母，用来定位插入位置。
+    """
 
-    def __init__(self, kind: str, name: str, index: int):
+    __slots__ = ("kind", "name", "index", "ref_prefix", "insert_after", "next_letters")
+
+    def __init__(self, kind: str, name: str, index: int, insert_after=None):
         self.kind = kind
         self.name = name
         self.index = index
         self.ref_prefix = col_letters(index).encode()
+        self.insert_after = insert_after
+        self.next_letters: list[bytes] = []
 
 
 class WriteOptions:
@@ -1583,13 +1714,43 @@ class WriteOptions:
 
 
 class SheetPlan:
-    __slots__ = ("col_of", "spare_letters", "extras", "max_col")
+    __slots__ = ("col_of", "extras", "inserted", "max_col", "final_max_col",
+                 "shift_map", "shift_repl", "read_std", "read_batch",
+                 "col_num", "remap", "insert_specs", "projecting")
 
-    def __init__(self, col_of, spare_letters, extras, max_col):
+    def __init__(self, col_of, extras, inserted, max_col, final_max_col,
+                 shift_map, read_std, read_batch, remap):
         self.col_of = col_of
-        self.spare_letters = spare_letters
-        self.extras = extras
+        self.extras = extras            # 追加到末尾的列
+        self.inserted = inserted        # 插进表中间的列
         self.max_col = max_col
+        self.final_max_col = final_max_col
+        self.shift_map = shift_map
+        self.read_std = read_std
+        self.read_batch = read_batch
+        self.col_num: dict[bytes, int] = {col_letters(c).encode(): c
+                                          for c in range(1, max_col + 1)}
+        self.remap: dict[int, int] = remap
+        # 每个插入列配一个“定位正则”：匹配行里第一个位于插入点右侧的单元格
+        self.insert_specs: list[tuple] = []
+        for ex in inserted:
+            k = ex.index
+            pat = None
+            if k <= 26:
+                # 插入点右侧 = 单字母列 k+1..Z，或任意双字母列（AA..BS 必然 > 26）
+                allowed = "".join(col_letters(c) for c in range(k + 1, 27)).encode()
+                pat = re.compile(rb'<c r="(?:[%s]|[A-Z][A-Z])\d+"' % allowed)
+            self.insert_specs.append((pat, ex.ref_prefix, ex.kind))
+        self.projecting = bool(shift_map) or bool(inserted)
+        get = shift_map.get
+
+        def _repl(mo):
+            k = get(mo.group(1))
+            if k is None:
+                return mo.group(0)
+            return b'<c r="' + k + mo.group(2) + b'"'
+
+        self.shift_repl = _repl
 
 
 def parse_header(header_unit: bytes, strings: list[str]):
@@ -1614,13 +1775,43 @@ def make_plan(header_unit: bytes, strings: list[str], options: WriteOptions, hea
     if m:
         max_col = max(max_col, col_index(m.group(1).decode()))
 
-    spare_letters = []
-    for colname in DB_COL_SPARES:
-        idx = col_of.get(colname) if colname else None
-        spare_letters.append(col_letters(idx) if idx else None)
+    # ---- 要插进表中间的列（按原脚本位置：批次类型在“批次”后、国标代码在“专业名称”后）----
+    read_std = (SW_ADD_STANDARD_CODE
+                and all(c in col_of for c in (STD_COL_LEVEL, DB_COL_MAJOR_NAME)))
+    read_batch = (SW_ADD_BATCH_TYPE
+                  and all(c in col_of for c in (BATCH_A_PROV, BATCH_A_SUBJECT, BATCH_A_BATCH)))
+    inserts = []
+    if read_batch:
+        inserts.append((col_of[BATCH_COL_BATCH], "batch_type", OUT_COL_BATCH_TYPE))
+    if read_std:
+        inserts.append((col_of[DB_COL_MAJOR_NAME], "std_code", OUT_COL_STANDARD_CODE))
+    inserts.sort(key=lambda x: x[0])
 
+    # ---- 计算每个原列的新列号（插一个就整体右移一位）----
+    by_after = {a: (k, n) for a, k, n in inserts}
+    remap = {}
+    new_idx = 0
+    inserted: list[ExtraCol] = []
+    for c in range(1, max_col + 1):
+        new_idx += 1
+        remap[c] = new_idx
+        if c in by_after:
+            new_idx += 1
+            k, n = by_after[c]
+            inserted.append(ExtraCol(k, n, new_idx, insert_after=c))
+
+    final_max = new_idx
+    for ex in inserted:
+        ex.next_letters = [col_letters(k).encode() for k in range(ex.index + 1, final_max + 1)]
+
+    shift_map = {}
+    for c, ni in remap.items():
+        if ni != c:
+            shift_map[col_letters(c).encode()] = col_letters(ni).encode()
+
+    # ---- 追加到末尾的列 ----
     extras: list[ExtraCol] = []
-    idx = max_col + 1
+    idx = final_max + 1
     if SW_SHOW_MAJOR_FULLNAME:
         extras.append(ExtraCol("full", DB_COL_MAJOR_FULLNAME, idx))
         idx += 1
@@ -1631,13 +1822,16 @@ def make_plan(header_unit: bytes, strings: list[str], options: WriteOptions, hea
             extras.append(ExtraCol("label", lbl, idx))
             idx += 1
         extras.append(ExtraCol("hits", OUT_COL_HITS, idx))
-    return SheetPlan(col_of, spare_letters, extras, max_col)
+
+    return SheetPlan(col_of, extras, inserted, max_col, final_max,
+                     shift_map, read_std, read_batch, remap)
 
 
 class RowReader:
     """按需解析一行里需要的那几列。"""
 
-    __slots__ = ("prov", "name", "dirn", "remark", "school", "tuition", "spares", "strings")
+    __slots__ = ("prov", "name", "dirn", "remark", "school", "tuition", "spares", "strings",
+                 "level", "subject", "batch")
 
     def __init__(self, plan: SheetPlan, strings: list[str]):
         col_of = plan.col_of
@@ -1650,7 +1844,14 @@ class RowReader:
         self.school = col_letters(school_idx).encode() if school_idx else None
         tuition_idx = col_of.get(DB_COL_TUITION)
         self.tuition = col_letters(tuition_idx).encode() if tuition_idx else None
-        self.spares = [x.encode() if x else None for x in plan.spare_letters]
+        self.spares = [col_letters(col_of[c]).encode() if c and c in col_of else None
+                       for c in DB_COL_SPARES]
+        self.level = (col_letters(col_of[STD_COL_LEVEL]).encode()
+                      if plan.read_std and STD_COL_LEVEL in col_of else None)
+        self.subject = (col_letters(col_of[BATCH_A_SUBJECT]).encode()
+                        if plan.read_batch and BATCH_A_SUBJECT in col_of else None)
+        self.batch = (col_letters(col_of[BATCH_A_BATCH]).encode()
+                      if plan.read_batch and BATCH_A_BATCH in col_of else None)
 
     def read(self, unit: bytes, rn: bytes):
         strings = self.strings
@@ -1666,20 +1867,62 @@ class RowReader:
             decode_value(cell_value_bytes(unit, letter + rn, strings)) if letter else ""
             for letter in self.spares
         ]
-        return prov, name, dirn, remark, spares, school, tuition
+        level = (decode_value(cell_value_bytes(unit, self.level + rn, strings))
+                 if self.level else "")
+        subject = (decode_value(cell_value_bytes(unit, self.subject + rn, strings))
+                   if self.subject else "")
+        batch = (decode_value(cell_value_bytes(unit, self.batch + rn, strings))
+                 if self.batch else "")
+        return prov, name, dirn, remark, spares, school, tuition, level, subject, batch
 
 
 def evaluate_row(engine: LabelEngine, reader: RowReader, unit: bytes, rn: bytes):
-    """计算一行的标签，返回 (labels, hits, 专业全称)。"""
-    prov, major_name, major_dir, major_remark, spares, school, tuition = reader.read(unit, rn)
+    """计算一行，返回 (labels, hits, 专业全称, 国标代码, 批次类型)。"""
+    (prov, major_name, major_dir, major_remark, spares, school, tuition,
+     level, subject, batch) = reader.read(unit, rn)
     full, text = build_major_fullname_db(major_name, major_dir, major_remark, spares)
     if text:
         text = clean_garbage_from_text(text)
     labels, hits = engine.compute(prov, text, school, tuition)
-    return labels, hits, full
+
+    std_code = ""
+    if reader.level:
+        key = (level, major_name)
+        std_code = LOOKUPS.std_by_name.get(key) or LOOKUPS.std_by_class.get(key) or ""
+
+    batch_type = ""
+    if reader.batch:
+        batch_type = (LOOKUPS.batch_by_full.get((prov, subject, batch))
+                      or LOOKUPS.batch_by_prov.get((prov, batch)) or "")
+    return labels, hits, full, std_code, batch_type
+
+
+def transform_row(plan: SheetPlan, unit: bytes, rn: bytes, values: dict) -> bytes:
+    """行内单元格列号右移 + 把新列插到指定位置（values: kind -> 文本）。
+
+    移位用 C 层的 re.sub；插入点用一个“排除左侧列”的正则一次性定位，
+    避免逐列 find。
+    """
+    if plan.shift_map:
+        unit = _SHIFT_PAT.sub(plan.shift_repl, unit)
+    for pat, prefix, kind in plan.insert_specs:
+        val = values.get(kind)
+        if not val:
+            continue
+        cell = build_cell(prefix + rn, val)
+        mo = pat.search(unit) if pat is not None else None
+        if mo is not None:
+            pos = mo.start()
+        else:
+            pos = unit.rfind(b"</row>")
+            if pos < 0:
+                pos = len(unit)
+        unit = unit[:pos] + cell + unit[pos:]
+    return unit
 
 
 def build_extra_cells(extras: list[ExtraCol], rn: bytes, labels, hits, full) -> bytes:
+    """追加到行尾的列（专业标签 / 专业全称 / 原文字段）。"""
     if not extras:
         return b""
     chunks = []
@@ -1703,11 +1946,13 @@ def build_extra_cells(extras: list[ExtraCol], rn: bytes, labels, hits, full) -> 
 
 
 class Progress:
-    __slots__ = ("rows", "labeled", "t0", "last")
+    __slots__ = ("rows", "labeled", "std_hits", "batch_hits", "t0", "last")
 
     def __init__(self):
         self.rows = 0
         self.labeled = 0
+        self.std_hits = 0
+        self.batch_hits = 0
         self.t0 = time.time()
         self.last = 0
 
@@ -1766,13 +2011,17 @@ def process_sheet(zf_in: zipfile.ZipFile, zout: zipfile.ZipFile, member: str,
 
     reader = RowReader(plan, strings)
     extras = plan.extras
+    # 表头：先做列号右移 + 插入中间列，再追加末尾列
+    head_values = {ex.kind: ex.name for ex in plan.inserted}
+    header_row = transform_row(plan, first_row, b"1", head_values)
     header_cells = b"".join(build_cell(ex.ref_prefix + b"1", ex.name) for ex in extras)
-    if first_row.endswith(b"</row>"):
-        header_row = first_row[:-6] + header_cells + b"</row>"
+    if header_row.endswith(b"</row>"):
+        header_row = header_row[:-6] + header_cells + b"</row>"
     else:
-        header_row = first_row + header_cells
-    if extras:
-        head = patch_dimension(head, col_letters(extras[-1].index))
+        header_row = header_row + header_cells
+    all_cols = plan.inserted + extras
+    if all_cols:
+        head = patch_dimension(head, col_letters(all_cols[-1].index))
 
     rows = 0
     limited = False
@@ -1791,9 +2040,15 @@ def process_sheet(zf_in: zipfile.ZipFile, zout: zipfile.ZipFile, member: str,
             if rn is None:
                 buf += unit
                 continue
-            labels, hits, full = evaluate_row(engine, reader, unit, rn)
+            labels, hits, full, std_code, batch_type = evaluate_row(engine, reader, unit, rn)
             rows += 1
             progress.tick(bool(labels))
+            if std_code:
+                progress.std_hits += 1
+            if batch_type:
+                progress.batch_hits += 1
+            unit = transform_row(plan, unit, rn,
+                                 {"std_code": std_code, "batch_type": batch_type})
             extra = build_extra_cells(extras, rn, labels, hits, full)
             if extra:
                 buf += unit[:-6] + extra + b"</row>"
@@ -1829,7 +2084,7 @@ def scan_sheet_labels(zf_in: zipfile.ZipFile, member: str, strings: list[str],
         rn = row_number(unit)
         if rn is None:
             continue
-        labels, _hits, _full = evaluate_row(engine, reader, unit, rn)
+        labels, _hits, _full, _std, _bt = evaluate_row(engine, reader, unit, rn)
         rows += 1
         if labels:
             sink.update(labels)
@@ -1941,6 +2196,10 @@ def main() -> int:
     t_start = time.time()
 
     engine = build_engine()
+    if SW_ADD_STANDARD_CODE:
+        load_standard_code_table(STANDARD_CODE_TABLE_PATH)
+    if SW_ADD_BATCH_TYPE:
+        load_batch_type_table(BATCH_TYPE_TABLE_PATH)
     files = iter_input_files(INPUT_PATH)
     if not files:
         raise ValueError("未找到可处理的输入文件")
@@ -1962,6 +2221,7 @@ def main() -> int:
             size_mb = os.path.getsize(dst) / 1048576
             print(f"[OK] {fn} -> {os.path.basename(dst)}  "
                   f"共 {progress.rows:,} 行，命中标签 {progress.labeled:,} 行，"
+                  f"国标代码 {progress.std_hits:,} 行，批次类型 {progress.batch_hits:,} 行，"
                   f"{size_mb:.1f}MB，耗时 {time.time() - t0:.1f}s", flush=True)
         except Exception as e:  # noqa: BLE001
             failed += 1

@@ -22,6 +22,8 @@ def _run(b_rows=None):
     outcome = app.run_matching(a, b_kept, f.batch_table(), None, config)
     outcome.B_all_raw = b_raw
     outcome.b_filter_reasons = reasons
+    outcome.a_original_columns = list(a.columns)
+    outcome.b_original_columns = [c for c in b_raw.columns if c != "b_id"]
     outcome.sheet_a = app.build_sheet_a(outcome)
     outcome.sheet_b = app.build_sheet_b(outcome)
     outcome.sheet_match = app.build_sheet_match(outcome)
@@ -50,6 +52,8 @@ def test_group_code_conflict_is_soft_end_to_end():
     outcome = app.run_matching(a, b_kept, f.batch_table(), None, config)
     outcome.B_all_raw = b_raw
     outcome.b_filter_reasons = reasons
+    outcome.a_original_columns = list(a.columns)
+    outcome.b_original_columns = [c for c in b_raw.columns if c != "b_id"]
     outcome.sheet_a = app.build_sheet_a(outcome)
     outcome.sheet_b = app.build_sheet_b(outcome)
     outcome.sheet_match = app.build_sheet_match(outcome)
@@ -70,11 +74,13 @@ def test_major_name_parentheses_are_recalled_by_base_and_plain_a_wins():
     outcome = app.run_matching(a, b_kept, f.batch_table(), None, config)
     outcome.B_all_raw = b_raw
     outcome.b_filter_reasons = reasons
+    outcome.a_original_columns = list(a.columns)
+    outcome.b_original_columns = [c for c in b_raw.columns if c != "b_id"]
     outcome.sheet_a = app.build_sheet_a(outcome)
     outcome.sheet_b = app.build_sheet_b(outcome)
     outcome.sheet_match = app.build_sheet_match(outcome)
 
-    assert outcome.sheet_a["match_status"].tolist() == ["REVIEW", "REVIEW"]
+    assert outcome.sheet_a["match_status"].tolist() == ["MATCH", "REVIEW"]
     assert outcome.sheet_a.loc[0, "专业名称"] == "汉语言文学"
 
 
@@ -82,8 +88,8 @@ def test_sheet_a_columns_and_values():
     out = _run()
     sheet_a = out.sheet_a
     assert len(sheet_a) == 3  # A_scope（学校 9999 的行被排除在范围外）
-    assert list(sheet_a.columns) == list(app.A_OUTPUT_COLUMNS)
-    assert "B_ID" not in sheet_a.columns
+    assert list(sheet_a.columns) == list(out.A_scope_raw.columns) + list(app.REASON_COLUMNS)
+    assert "B_ID" in sheet_a.columns
     for _src, col in config.SCORE_COLUMNS:
         assert col not in sheet_a.columns
     assert sheet_a.loc[1, "match_level_cn"] == config.NOT_MATCH_CN
@@ -100,7 +106,8 @@ def test_sheet_b_full_rows_and_status():
     ])
     sheet_b = out.sheet_b
     assert len(sheet_b) == 5  # B 全量，不裁剪
-    assert "b_id" in sheet_b.columns and "匹配状态" in sheet_b.columns
+    assert "b_id" not in sheet_b.columns
+    assert {"匹配状态", "关联e_id", "B_ID"} <= set(sheet_b.columns)
     status = sheet_b["匹配状态"].tolist()
     assert status[0] == "已匹配"
     assert status[1] == "未匹配"
@@ -109,17 +116,19 @@ def test_sheet_b_full_rows_and_status():
     assert status[4] == "未参与匹配(必需字段缺失)"
 
 
-def test_sheet_match_only_match_rows_with_suffixes():
+def test_sheet_match_only_match_rows_with_new_columns():
     out = _run()
     sheet_match = out.sheet_match
-    assert len(sheet_match) == 1  # 只有 1 条 MATCH
+    n_match = int((out.sheet_a["match_status"] == "MATCH").sum())
+    assert len(sheet_match) == n_match == 1
+    _targets = [t for t, _s in config.MATCH_SCORE_TARGETS if t not in out.A_scope_raw.columns]
+    assert list(sheet_match.columns) == (list(out.A_scope_raw.columns) + _targets
+        + list(config.B_OUTPUT_META_COLUMNS) + list(config.MATCH_JUDGMENT_COLUMNS))
     assert not any(c.endswith("_A") or c.endswith("_B") for c in sheet_match.columns)
-    for col in app.JUDGMENT_COLUMNS:
-        if col in sheet_match.columns:
-            assert not col.endswith("_A") and not col.endswith("_B")
+    for col in ("reason", "reason_desc", "B_ID"):
+        assert col not in sheet_match.columns
     for _src, col in config.SCORE_COLUMNS:
         assert col not in sheet_match.columns
-    assert sheet_match.loc[0, "match_status"] == "MATCH"
 
 
 def test_write_output_and_stats(tmp_path, capsys):

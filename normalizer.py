@@ -756,7 +756,7 @@ def _str_keys(col):
     不用 ``Series.astype(str)``：pandas 3 下它会保留 None/NaN 为缺失值，
     使 factorize/groupby 把它们当缺失丢弃（codes 为 -1/NaN），而不是字符串 "None"/"nan"。
     """
-    return col.to_numpy(dtype=object).astype(str).astype(object)
+    return col.map(str).to_numpy(dtype=object)
 
 
 def vec_map(col, fn):
@@ -815,14 +815,15 @@ A_STD_COLUMNS = (
     "a_pos", "a_row", "school_id", "province", "major_name", "major_base", "major_code",
     "subject", "batch_name", "batch_body", "batch_remark", "batch_layer", "early", "segment",
     "batch_order", "batch_name_std", "batch_check", "layer", "plan_mask", "plan_text", "gender", "major_group", "remark_mask",
-    "major_name_mask", "collect", "remark_struct", "remark_major_core",
+    "keyword_mask", "major_name_mask", "collect", "remark_struct", "remark_major_core",
+    "similarity_text",
 )
 B_STD_COLUMNS = (
     "b_pos", "b_id", "school_id", "province", "major_name", "major_base", "major_code", "subject",
     "batch_name", "batch_body", "batch_remark", "batch_remark_merged", "batch_layer",
     "early", "segment", "batch_order", "batch_name_std", "batch_check", "layer",
-    "plan_mask", "plan_text", "gender", "major_group", "remark_mask", "major_name_mask", "collect", "remark_struct",
-    "remark_major_core",
+    "plan_mask", "plan_text", "gender", "major_group", "remark_mask", "keyword_mask", "major_name_mask", "collect", "remark_struct",
+    "remark_major_core", "similarity_text",
 ) + tuple(out for _src, out in config.SCORE_COLUMNS)
 
 BATCH_CHECK_VALUES = (
@@ -955,6 +956,27 @@ def _join_remark_sources(sources, order):
                 vals.append(s)
         out.append(" | ".join(vals))
     return np.array(out, dtype=object)
+
+
+_NO_SOURCE_STRUCT_FIELDS = ("employment_city", "training_direction")
+
+
+def _business_remark_struct(parsed):
+    """业务边界：现表没有城市/培养方向显式列，文本解析结果不得产生这两项证据。"""
+    if parsed is None:
+        return parsed
+
+    def strip_one(item):
+        if not item:
+            return item
+        out = dict(item)
+        for key in _NO_SOURCE_STRUCT_FIELDS:
+            out.pop(key, None)
+        return out
+
+    if isinstance(parsed, np.ndarray):
+        return np.array([strip_one(x) for x in parsed], dtype=object)
+    return strip_one(parsed)
 
 
 def _parse_remark_column(texts):
@@ -1209,7 +1231,6 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
     raw_layer2 = _get_col(B_kept, cols["layer_secondary"])
     raw_remark_major = _get_col(B_kept, cols["remark_major"])
     raw_remark_batch = _get_col(B_kept, cols["remark_batch"])
-    raw_remark_plan = _get_col(B_kept, cols["remark_plan"])
 
     school = vec_map(raw_school, norm_school)
     province = vec_map(raw_province, norm_province_name)
@@ -1237,28 +1258,27 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
     sources = {
         "remark_major": _mask_column(raw_remark_major),
         "batch_remark_merged": mask_merged.to_numpy(dtype=object),
-        "remark_plan": _mask_column(raw_remark_plan),
         "batch_body": mask_body.to_numpy(dtype=object),
         "batch_remark": mask_fragments.to_numpy(dtype=object),
     }
     remark_mask = _or_sources(sources, config.B_REMARK_SOURCES, n)
+    keyword_mask = _or_sources(sources, config.B_KEYWORD_SOURCES, n)
     text_sources = {
         "remark_major": raw_remark_major,
         "batch_remark_merged": merged,
-        "remark_plan": raw_remark_plan,
         "batch_body": body,
         "batch_remark": fragments,
     }
-    remark_struct = _parse_remark_column(
+    remark_struct = _business_remark_struct(_parse_remark_column(
         _join_remark_sources(text_sources, config.B_REMARK_SOURCES)
-    )
+    ))
     if plan_dict is None:
         plan_mask = np.zeros(n, dtype=np.int64)
         plan_text = np.array([None] * n, dtype=object)
         plan_result = None
     else:
         plan_result = plan_dict.compute(
-            B_kept, province, ("major_name", "remark_major", "remark_plan", "batch", "专业组名称"), "B")
+            B_kept, province, ("major_name", "remark_major", "batch", "专业组名称"), "B")
         plan_mask = plan_result.mask
         plan_text = plan_result.text
     remark_major_core = vec_map(raw_remark_major, remark_parser.core_text)
@@ -1272,11 +1292,13 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
     if config.B_GENDER_COLUMN in B_kept.columns:
         gender = vec_map(_get_col(B_kept, config.B_GENDER_COLUMN), norm_gender_b)
         ex = get_tag_extras()
-        fallback = [gender_from_tags(m, ex) for m in remark_mask.tolist()]
+        keyword_mask = sources["remark_major"]
+        fallback = [gender_from_tags(int(m), ex) for m in keyword_mask]
         gender = gender.where(gender.notna(), pd.Series(fallback, dtype=object))
     else:
         ex = get_tag_extras()
-        gender = pd.Series([gender_from_tags(m, ex) for m in remark_mask.tolist()], dtype=object)
+        keyword_mask = sources["remark_major"]
+        gender = pd.Series([gender_from_tags(int(m), ex) for m in keyword_mask], dtype=object)
 
     data = {
         "b_pos": np.arange(n, dtype=np.int64),
@@ -1294,10 +1316,12 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
         "gender": gender,
         "major_group": major_group,
         "remark_mask": remark_mask,
+        "keyword_mask": keyword_mask,
         "major_name_mask": major_name_mask,
         "collect": collect,
         "remark_struct": remark_struct,
         "remark_major_core": remark_major_core,
+        "similarity_text": raw_remark_major,
     }
     for src, out in config.SCORE_COLUMNS:
         data[out] = pd.to_numeric(
@@ -1325,7 +1349,7 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
         subject_dropped=int(subject_dropped.sum()),
         subject_dropped_examples=_first_distinct(
             [prov_arr, _str_keys(raw_subject)], subject_dropped),
-        remark_hits=_b_remark_hits([raw_remark_major, raw_remark_plan], merged),
+        remark_hits=_b_remark_hits([raw_remark_major], merged),
         major_name_hits=_major_name_hits(major_fragments),
     )
     if plan_result is not None:
@@ -1358,17 +1382,12 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
     raw_code = _get_col(A_scope_raw, cols["major_code"])
     raw_subject = _get_col(A_scope_raw, cols["subject"])
     raw_batch_type = _get_col(A_scope_raw, cols["batch"])
-    collect = vec_map(raw_batch_type, is_collect_batch)
+    # v3 S02：A 征集标记恒为否（不读 A 批次列派生）
+    collect = pd.Series(False, index=range(n), dtype=bool)
     raw_group = _get_col(A_scope_raw, cols["major_group"])
     raw_remark_major = _get_col(A_scope_raw, cols["remark_major"])
-    raw_remark_plan = _get_col(A_scope_raw, cols["remark_plan"])
     raw_remark_direction = _get_col(A_scope_raw, cols["remark_direction"])
     raw_remark_group = _get_col(A_scope_raw, cols["remark_group"])
-    raw_professional_nature = (
-        _get_col(A_scope_raw, "专业性质")
-        if "专业性质" in A_scope_raw.columns
-        else pd.Series([None] * n, dtype=object)
-    )
 
     school = vec_map(raw_school, norm_school)
     province = vec_map(raw_province, norm_province)
@@ -1387,24 +1406,23 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
 
     sources = {
         "remark_major": _mask_column(raw_remark_major),
-        "remark_plan": _mask_column(raw_remark_plan),
         "remark_direction": _mask_column(raw_remark_direction),
         "remark_group": _mask_column(raw_remark_group),
     }
     sources["batch_remark"] = mask_fragments.to_numpy(dtype=object)
     sources["batch_body"] = mask_body.to_numpy(dtype=object)
     remark_mask = _or_sources(sources, config.A_REMARK_SOURCES, n)
+    keyword_mask = _or_sources(sources, config.A_KEYWORD_SOURCES, n)
     text_sources = {
         "remark_major": raw_remark_major,
-        "remark_plan": raw_remark_plan,
         "remark_direction": raw_remark_direction,
         "remark_group": raw_remark_group,
         "batch_remark": fragments,
         "batch_body": body,
     }
-    remark_struct = _parse_remark_column(
+    remark_struct = _business_remark_struct(_parse_remark_column(
         _join_remark_sources(text_sources, config.A_REMARK_SOURCES)
-    )
+    ))
     plan_result = None
     if plan_dict is None:
         plan_mask = np.zeros(n, dtype=np.int64)
@@ -1441,10 +1459,12 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
         "gender": gender,
         "major_group": major_group,
         "remark_mask": remark_mask,
+        "keyword_mask": keyword_mask,
         "major_name_mask": major_name_mask,
         "collect": collect,
         "remark_struct": remark_struct,
         "remark_major_core": remark_major_core,
+        "similarity_text": raw_remark_major,
     }, columns=list(A_STD_COLUMNS))
 
     # ---- 诊断 ----
@@ -1478,7 +1498,7 @@ def normalize_a(A_scope_raw, a_batch, legal, scope_report=None, verbose=True, pl
             [prov_arr, name_str], check_arr == BATCH_CHECK_UNRECOGNIZED),
         major_name_hits=_major_name_hits(major_fragments),
         remark_hits=_remark_source_hits(
-            [raw_remark_major, raw_remark_plan, raw_remark_direction, raw_remark_group],
+            [raw_remark_major, raw_remark_direction, raw_remark_group],
             fragments),
     )
     if plan_result is not None:

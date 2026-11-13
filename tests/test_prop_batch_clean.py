@@ -247,10 +247,8 @@ def test_b_standard_layer_order(triples):
     assert len(b_std) == len(triples)
 
     for i, (l1, l2, b) in enumerate(triples):
-        # B_COLUMNS 的 layer_primary/layer_secondary 实际映射到同一“层次”列；
-        # 覆盖顺序是 secondary 后写，覆盖 primary（包括 None）。
-        effective_layer = l2
-        expected_layer = ref_b_layer(effective_layer, None, b, "四川")
+        # S01：层次→层级→批次；primary 优先，空/不可判定才看 secondary，再退回批次。
+        expected_layer = ref_b_layer(l1, l2, b, "四川")
         got = b_std["layer"].iloc[i]
         assert (None if pd.isna(got) else got) == expected_layer
 

@@ -22,7 +22,7 @@ import normalizer
 from errors import FatalDataError, MatchingError, OutputWriteError
 
 # 预览工具只检查这 5 个标准字段对应的列（Req 16.9）
-PREVIEW_FIELDS = ("province", "batch", "remark_batch", "remark_major", "remark_plan")
+PREVIEW_FIELDS = ("province", "batch", "remark_batch", "remark_major")
 
 # 原始列之后追加的 13 列（Req 16.4），顺序固定
 PREVIEW_APPEND_COLUMNS = (
@@ -85,7 +85,6 @@ def build_preview_frame(B_raw, a_table, prov_list) -> pd.DataFrame:
     raw_batch = normalizer._get_col(B, cols["batch"])
     raw_remark_batch = normalizer._get_col(B, cols["remark_batch"])
     raw_remark_major = normalizer._get_col(B, cols["remark_major"])
-    raw_remark_plan = normalizer._get_col(B, cols["remark_plan"])
 
     legal = normalizer.build_province_legal_sets(a_table, prov_list)
     province = normalizer.vec_map(raw_province, normalizer.norm_province_name)
@@ -99,7 +98,6 @@ def build_preview_frame(B_raw, a_table, prov_list) -> pd.DataFrame:
     sources = {
         "remark_major": normalizer._mask_column(raw_remark_major),
         "batch_remark_merged": mask_merged.to_numpy(dtype=object),
-        "remark_plan": normalizer._mask_column(raw_remark_plan),
         "batch_body": mask_body.to_numpy(dtype=object),
         "batch_remark": _mask_fragments.to_numpy(dtype=object),
     }

@@ -14,6 +14,8 @@
 * 另写 ``output/备注关键词候选.csv`` 作为维护人员逐步补充关键词的诊断文件。
 """
 
+import math
+import numbers
 import os
 import sys
 import time
@@ -28,15 +30,18 @@ import numpy as np
 import pandas as pd
 
 import config
+import conflict_check
 import diagnostics
+import hard_rules_pipeline as hrp
 import loader
 import normalizer
 import plan_tags
 import resolver
+import similarity_fallback
 import unique_claim
 from assign import assign_scores
 from candidate import build_candidates
-from errors import MatchingError, OutputWriteError
+from errors import FatalDataError, MatchingError, OutputWriteError
 from global_check import allocate
 from index import build_index
 from resolver import bulk_unmatched, resolve_candidates
@@ -57,7 +62,7 @@ JUDGMENT_COLUMNS = (
 A_OUTPUT_COLUMNS = (
     "生源地", "批次", "科类", "院校代码", "院校名称", "专业组代码",
     "专业组备注", "专业代码", "专业名称", "专业备注", "专业层次",
-    "专业性质", "A计划标签", "计划人数", "编号", "match_status", "match_rule", "match_level_cn",
+    "专业标签", "A计划标签", "计划人数", "编号", "match_status", "match_rule", "match_level_cn",
     "reason_desc", "risk",
 )
 FINAL_COLUMNS = (
@@ -112,6 +117,11 @@ def stage(name, rows=None, seconds=None):
 class MatchOutcome:
     A_raw_rows: int = 0
     A_scope_raw: Optional[pd.DataFrame] = None
+    # O02：原始展示视图（原始表头/原值/原类型）
+    A_display: Optional[pd.DataFrame] = None
+    B_display: Optional[pd.DataFrame] = None
+    A_std: Optional[pd.DataFrame] = None
+    B_std: Optional[pd.DataFrame] = None
     final: Optional[pd.DataFrame] = None
     # B 全量原始数据（check_columns 之后、filter_b 之前），含生成的 b_id 列
     B_all_raw: Optional[pd.DataFrame] = None
@@ -204,7 +214,7 @@ def _unmatched_remark_counts(b_report):
     return counts
 
 
-def _export_group_diagnostics(A_std, B_std, final):
+def _export_group_diagnostics(A_std, B_std, final, output_dir=None):
     sel = final[(final["status"] == "MATCH") & final["bi"].notna()]
     b_pos = dict(zip(B_std["b_id"], B_std["b_pos"]))
     apos = sel["a_pos"].to_numpy(dtype=np.int64)
@@ -215,10 +225,74 @@ def _export_group_diagnostics(A_std, B_std, final):
         ev = resolver.compare_edges(A_std, B_std, apos[keep], bpos[keep])
         dc.add_edges(apos[keep], np.asarray(sel["bi"], dtype=object)[keep],
                      ev["group_hard_items"], ev["group_weak_items"])
-    dc.export_all(config.OUTPUT.parent)
+    dc.export_all(Path(output_dir) if output_dir else config.OUTPUT.parent)
 
 
-def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, remedy_guard=None):
+def _apply_claim(final, A_std, B_std, res):
+    """把 R703 认领对写回 final：MATCH / R703 / 弱匹配；弱类加“专业标签为空”。"""
+    added = 0
+    final = final.copy()
+    for col in ("status", "bi", "rule", "level", "reason", "reason_detail", "assignable", "risk"):
+        if col in final.columns:
+            final[col] = final[col].astype(object)
+    for r in res.pairs.itertuples(index=False):
+        a = int(r.a_pos)
+        b_idx = int(r.b_pos)
+        a_prof = A_std.iloc[a].get("prof_set") if "prof_set" in A_std.columns else None
+        b_prof = B_std.iloc[b_idx].get("prof_set") if "prof_set" in B_std.columns else None
+        weak = (not a_prof) and bool(b_prof)
+        final.at[a, "status"] = "MATCH"
+        final.at[a, "bi"] = str(r.b_id)
+        final.at[a, "rule"] = config.RULE_UNIQUE_CLAIM
+        final.at[a, "level"] = "WEAK"
+        final.at[a, "reason"] = None
+        if weak:
+            final.at[a, "reason_detail"] = "专业标签为空"
+            risk = list(final.at[a, "risk"]) if final.at[a, "risk"] is not None else []
+            if config.RISK_PROF_EMPTY not in risk:
+                risk.append(config.RISK_PROF_EMPTY)
+            final.at[a, "risk"] = tuple(risk)
+        else:
+            final.at[a, "reason_detail"] = ()
+        final.at[a, "assignable"] = True
+        added += 1
+    return final, added
+
+
+def _mark_r705(final, A_std, B_std):
+    """v3：专业标签仅一方为空而配上的，规则改记 R705、弱匹配、风险“专业标签单侧为空”。"""
+    if "prof_set" not in A_std.columns or "prof_set" not in B_std.columns:
+        return final
+    bprof = dict(zip(B_std["b_id"], B_std["prof_set"]))
+    final = final.copy()
+    for col in ("status", "bi", "rule", "level", "reason", "reason_detail", "risk"):
+        if col in final.columns:
+            final[col] = final[col].astype(object)
+    for i in range(len(final)):
+        if final.at[i, "status"] != "MATCH":
+            continue
+        a_prof = A_std.iloc[int(final.at[i, "a_pos"])]["prof_set"]
+        b_prof = bprof.get(final.at[i, "bi"])
+        if b_prof is None:
+            continue
+        if (not a_prof) != (not b_prof):
+            final.at[i, "rule"] = config.RULE_STAGE2
+            final.at[i, "level"] = "WEAK"
+            final.at[i, "reason"] = None
+            old_detail = final.at[i, "reason_detail"]
+            if old_detail is None or (isinstance(old_detail, float) and old_detail != old_detail) \
+                    or str(old_detail).strip() == "":
+                final.at[i, "reason_detail"] = config.RISK_PROF_EMPTY
+            elif config.RISK_PROF_EMPTY not in str(old_detail):
+                final.at[i, "reason_detail"] = str(old_detail) + "；" + config.RISK_PROF_EMPTY
+            risk = list(final.at[i, "risk"]) if final.at[i, "risk"] is not None else []
+            if config.RISK_PROF_EMPTY not in risk:
+                risk.append(config.RISK_PROF_EMPTY)
+            final.at[i, "risk"] = tuple(risk)
+    return final
+
+
+def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, remedy_guard=None, output_dir=None):
     """纯内存匹配流程：不做文件 I/O，返回 MatchOutcome。"""
     seconds = {}
     outcome = MatchOutcome(A_raw_rows=len(A_raw), stage_seconds=seconds)
@@ -230,8 +304,19 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
         A_scope_raw, scope_report = normalizer.split_scope(A_raw, keys)
         A_std, a_report = normalizer.normalize_a(A_scope_raw, a_batch, legal, scope_report,
                                                  plan_dict=plan_dict)
+        A_std, B_std = hrp.attach_fields(A_std, B_std, A_raw, B_kept, A_scope_raw)
+        # 专业标签整列为空警告（Requirement 5 第 10 条）
+        if len(A_std) and len(B_std):
+            a_empty = all(len(s) == 0 for s in A_std["prof_set"].to_numpy())
+            b_empty = all(len(s) == 0 for s in B_std["prof_set"].to_numpy())
+            if a_empty and not b_empty:
+                print(f"[警告] A 表专业标签列（{cfg.A_PROF_COLUMN}）在参与匹配的记录中整列为空")
+            elif b_empty and not a_empty:
+                print(f"[警告] B 表专业标签列（{cfg.B_PROF_COLUMN}）在参与匹配的记录中整列为空")
         st.rows = len(A_std)
     outcome.A_scope_raw = A_scope_raw
+    outcome.A_std = A_std
+    outcome.B_std = B_std
     outcome.scope_report = scope_report
     outcome.normalize_reports = {"A": a_report, "B": b_report}
     outcome.A_plan_text = A_std["plan_text"].reset_index(drop=True)
@@ -248,6 +333,8 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
 
     with stage("候选召回", len(A_std), seconds):
         cs = build_candidates(A_std, index, dict(getattr(cfg, "MAJOR_NAME_ALIAS", {}) or {}))
+        rec1 = {}
+        cs = hrp.filter_edges(A_std, B_std, cs, collect=rec1)
 
     with stage("候选判断", len(cs.cand_pos), seconds):
         results = resolve_candidates(A_std, B_std, cs)
@@ -263,26 +350,41 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
         print(f"[REVIEW补救] 弱匹配 {fallback_count} 条")
         print(f"[二次匹配] {second_count} 条")
         print(f"[末位一对一] {last_count} 条")
+        # R703 唯一对唯一（后置，先于 R704）
+        r703_added = 0
+        if getattr(config, "CLAIM_MODE", "off") in ("dry_run", "on"):
+            a_free = final["status"].to_numpy() != "MATCH"
+            used = set(final.loc[final["status"] == "MATCH", "bi"].dropna().astype(str))
+            b_free = ~B_std["b_id"].isin(used).to_numpy()
+            release = frozenset(
+                unique_claim.conflict_check.RELEASE_KEY_TO_CLASS[k]
+                for k, v in config.CLAIM_RELEASE.items() if v
+            )
+            res = unique_claim.claim_unique(A_std, B_std, release=release,
+                                            a_free=a_free, b_free=b_free)
+            if getattr(config, "CLAIM_MODE", "off") == "dry_run":
+                path = (Path(output_dir) if output_dir else config.OUTPUT.parent) / "唯一对唯一放行档复核.csv"
+                res.pairs.to_csv(path, index=False, encoding="utf-8-sig")
+            else:
+                final, r703_added = _apply_claim(final, A_std, B_std, res)
+            print(f"[R703认领] 候选 {len(res.pairs)} 对，配对 {r703_added} 条")
+        # R704 相似度兜底（后置，R703 之后）
+        final, r704_added = similarity_fallback.run_fallback(
+            A_std, B_std, final,
+            guard=lambda stage, A, B, a, b: conflict_check.check_pair(A, B, a, b, scope="claim").ok)
+        print(f"[R704相似度] {r704_added} 条")
+        final = hrp.apply_u04(final, rec1, cs)
+        final = _mark_r705(final, A_std, B_std)
+        final = _clear_match_reason(final)
     outcome.allocation_stats = alloc_stats
+    outcome.hard_rule_records = {"stage1": rec1}
+    outcome.hard_rule_counts = dict(rec1.get("rule_counts", {}))
 
     with stage("赋分", len(A_std), seconds):
         final = assign_scores(final, B_std)
     outcome.final = final
-    _export_group_diagnostics(A_std, B_std, final)
-    if getattr(config, "CLAIM_MODE", "off") in ("dry_run", "on"):
-        a_free = final["status"].to_numpy() != "MATCH"
-        used = set(final.loc[final["status"] == "MATCH", "bi"].dropna())
-        b_free = ~B_std["b_id"].isin(used).to_numpy()
-        release = frozenset(
-            unique_claim.conflict_check.RELEASE_KEY_TO_CLASS[k]
-            for k, v in config.CLAIM_RELEASE.items() if v
-        )
-        res = unique_claim.claim_unique(A_std, B_std, release=release,
-                                        a_free=a_free, b_free=b_free)
-        print(f"[R703认领] 可认领 {len(res.pairs)} 对")
-        if getattr(config, "CLAIM_MODE", "off") == "dry_run":
-            path = config.OUTPUT.parent / "唯一对唯一放行档复核.csv"
-            res.pairs.to_csv(path, index=False, encoding="utf-8-sig")
+    outcome.B_kept_raw = B_kept
+    _export_group_diagnostics(A_std, B_std, final, output_dir)
 
     print(f"匹配阶段总耗时: {sum(seconds.values()):.2f}s")
     return outcome
@@ -293,6 +395,54 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
 # ============================================================
 
 
+def _clear_match_reason(final):
+    """t24：最终 MATCH 的 reason 清空（U02 等溯源只保留在 reason_detail/reason_desc）。"""
+    if final is None or len(final) == 0:
+        return final
+    final = final.copy()
+    final["reason"] = final["reason"].astype(object)
+    for i in range(len(final)):
+        if final.at[i, "status"] == "MATCH":
+            final.at[i, "reason"] = None
+    return final
+
+
+def _mark_match_hits(final, A_std, B_std):
+    """K02：MATCH 行按最终获胜 B 补“新字段命中”说明（不猜 UNKNOWN/空值）。"""
+    if A_std is None or B_std is None or len(final) == 0:
+        return final
+    b_pos = dict(zip(B_std["b_id"], B_std["b_pos"]))
+    final = final.copy()
+    for col in ("reason_detail", "status", "bi"):
+        if col in final.columns:
+            final[col] = final[col].astype(object)
+    for i in range(len(final)):
+        if final.at[i, "status"] != "MATCH" or final.at[i, "bi"] is None:
+            continue
+        bp = b_pos.get(str(final.at[i, "bi"]))
+        if bp is None:
+            continue
+        a = A_std.iloc[int(final.at[i, "a_pos"])]
+        b = B_std.iloc[int(bp)]
+        parts = []
+        ap = a.get("prof_set") if "prof_set" in A_std.columns else None
+        bpv = b.get("prof_set") if "prof_set" in B_std.columns else None
+        if ap and bpv and ap <= bpv or ap and bpv and bpv <= ap:
+            parts.append("专业标签一致")
+        ga = a.get("gender") if "gender" in A_std.columns else None
+        gb = b.get("gender") if "gender" in B_std.columns else None
+        if ga is not None and gb is not None and not pd.isna(ga) and not pd.isna(gb) and str(ga) == str(gb):
+            parts.append("性别一致")
+        if not parts:
+            continue
+        old = final.at[i, "reason_detail"]
+        old_text = "" if old is None or (isinstance(old, float) and old != old) else str(old)
+        add = "；".join(parts)
+        if add not in old_text:
+            final.at[i, "reason_detail"] = (old_text + "；" + add) if old_text else add
+    return final
+
+
 def _judgment_frame(final):
     """由 final 计算判定结果列（JUDGMENT_COLUMNS），索引与 final 对齐（0..n-1）。"""
     final = final.reset_index(drop=True)
@@ -300,10 +450,20 @@ def _judgment_frame(final):
     is_match = status == "MATCH"
     level_cn = final["level"].map(config.LEVEL_CN)
     risk_map = {t: ("|".join(t) or None) for t in set(final["risk"])}
-    detail = final["reason_detail"].fillna("").astype(object)
+    def _detail_text(value):
+        if value is None or (isinstance(value, float) and value != value):
+            return ""
+        if isinstance(value, (tuple, list)):
+            return "；".join(str(v) for v in value)
+        return str(value)
+
+    detail = final["reason_detail"].map(_detail_text)
     desc = final["reason"].map(config.REASON_CODES)
     tail = ("；" + detail).where(detail != "", "")
-    reason_desc = (desc + tail).where(final["reason"].notna(), None)
+    reason_desc = (desc + tail).where(final["reason"].notna(), detail.where(detail != "", None))
+    weak = is_match & detail.str.contains(config.RISK_PROF_EMPTY, regex=False)
+    # v3 O01：R705 的 reason_desc 必须明示“专业标签单侧为空”，并保留 _mark_r705 追加的先前说明。
+    reason_desc = reason_desc.where(~weak, detail.where(weak, config.RISK_PROF_EMPTY))
 
     return pd.DataFrame({
         "match_status": status,
@@ -324,24 +484,88 @@ def _province_display(value):
     return name if name is not None else value
 
 
-def build_sheet_a(outcome):
-    """ASHEET：A_scope 原始列（空串 -> None）+ 判定结果列。不含 B_ID、不含回填分数列。"""
-    out = outcome.A_scope_raw.reset_index(drop=True).copy()
+REASON_COLUMNS = ("match_status", "match_rule", "match_level_cn",
+                  "reason", "reason_desc", "risk", "B_ID")
+
+
+def _judgment(outcome):
+    return _judgment_frame(outcome.final).reset_index(drop=True)
+
+
+def _a_original_columns(outcome):
+    cols = getattr(outcome, "a_original_columns", None)
+    if cols:
+        return list(cols)
+    return list(outcome.A_scope_raw.columns)
+
+
+def _display_a_scope(outcome):
+    """按 A_scope_raw 保存的原始行位置，从原始展示视图投影（保留原头/原值/类型）。"""
+    display = getattr(outcome, "A_display", None)
+    if display is None:
+        return outcome.A_scope_raw.reset_index(drop=True)
+    positions = [int(i) for i in outcome.A_scope_raw.index]
+    return display.iloc[positions].reset_index(drop=True)
+
+
+def _display_b_all(outcome):
+    display = getattr(outcome, "B_display", None)
+    if display is None:
+        return outcome.B_all_raw.reset_index(drop=True)
+    return display.reset_index(drop=True)
+
+
+def _original_name(columns, logical):
+    for c in columns:
+        if str(c).strip() == logical:
+            return c
+    return None
+
+
+def _display_school(value):
+    """仅当 norm_text 后命中显式校名映射时替换，否则原样保留（含空白/NFKC 原值）。"""
+    if value is None or (isinstance(value, float) and value != value):
+        return value
+    key = normalizer.norm_text(value)
+    if key is None:
+        return value
+    target = config.SCHOOL_NAME_MAP.get(str(key))
+    return target if target is not None else value
+
+
+def _project_a_display(outcome):
+    cols = _a_original_columns(outcome)
+    display = getattr(outcome, "A_display", None)
+    if display is None:
+        # 兼容无原始展示视图的直调路径：按去空白后的逻辑名取原值，列名仍用原始名。
+        src = outcome.A_scope_raw.reset_index(drop=True)
+        out = pd.DataFrame(index=src.index)
+        for orig in cols:
+            logical = str(orig).strip()
+            out[orig] = src[logical].to_numpy() if logical in src.columns else None
+    else:
+        out = _display_a_scope(outcome).reindex(columns=cols).copy()
     out = out.where(out != "", None)
-    if "province_id" in out.columns:
-        out["province_id"] = out["province_id"].map(_province_display)
-    judgment = _judgment_frame(outcome.final)
-    for col in JUDGMENT_COLUMNS:
-        out[col] = judgment[col]
-    out["A计划标签"] = outcome.A_plan_text.to_numpy() if outcome.A_plan_text is not None else None
-    out = out.reindex(columns=list(A_OUTPUT_COLUMNS))
-    out["院校名称"] = out["院校名称"].map(normalizer.norm_school)
+    school_col = _original_name(cols, config.A_COLUMNS["school_id"])
+    if school_col is not None:
+        out[school_col] = out[school_col].map(_display_school)
+    return out
+
+
+def build_sheet_a(outcome):
+    """ASHEET：A 原始展示列 + 7 个原因列（含 B_ID）。"""
+    out = _project_a_display(outcome)
+    judgment = _judgment(outcome)
+    for col in ("match_status", "match_rule", "match_level_cn", "reason", "reason_desc", "risk"):
+        out[col] = judgment[col].to_numpy()
+    final = outcome.final.reset_index(drop=True)
+    out["B_ID"] = final["bi"].where(final["status"] == "MATCH", None).to_numpy()
     return out
 
 
 def _a_number_by_b(outcome):
-    """B_ID -> 对应 A 的编号（只映射最终 MATCH）。"""
-    a_numbers = outcome.A_scope_raw["编号"].reset_index(drop=True)
+    """B_ID -> 对应 A 的编号（按配置列，不硬编码“编号”）。"""
+    a_numbers = outcome.A_scope_raw[config.A_NUMBER_COLUMN].reset_index(drop=True)
     final = outcome.final
     out = {}
     for row in final.itertuples(index=False):
@@ -353,7 +577,8 @@ def _a_number_by_b(outcome):
 
 def _a_plan_by_b(outcome):
     """B_ID -> 对应 A 的“计划人数”（原招生计划表）。"""
-    a_plan = outcome.A_scope_raw["计划人数"].reset_index(drop=True)
+    col = config.A_COLUMNS.get("plan_count", "计划人数")
+    a_plan = outcome.A_scope_raw[col].reset_index(drop=True)
     out = {}
     for row in outcome.final.itertuples(index=False):
         if row.status != "MATCH" or row.bi is None:
@@ -363,11 +588,21 @@ def _a_plan_by_b(outcome):
 
 
 def build_sheet_b(outcome):
-    """BSHEET：B 全量原始列（空串 -> None）+ b_id + 匹配状态。不裁剪行。"""
-    out = outcome.B_all_raw.reset_index(drop=True).copy()
+    """BSHEET：B 全量输入原始展示列 + 匹配状态 / 关联e_id / B_ID（同名维护列原位更新）。"""
+    cols = list(getattr(outcome, "b_original_columns", None) or outcome.B_all_raw.columns)
+    display = getattr(outcome, "B_display", None)
+    if display is None:
+        src = outcome.B_all_raw.reset_index(drop=True)
+        out = pd.DataFrame(index=src.index)
+        for orig in cols:
+            logical = str(orig).strip()
+            out[orig] = src[logical].to_numpy() if logical in src.columns else None
+    else:
+        out = _display_b_all(outcome).reindex(columns=cols).copy()
     out = out.where(out != "", None)
 
-    b_id = out["b_id"]
+    b_log = outcome.B_all_raw.reset_index(drop=True)
+    b_id = b_log["b_id"].reset_index(drop=True)
     matched_ids = frozenset(outcome.final.loc[outcome.final["status"] == "MATCH", "bi"].dropna())
     filter_reason = outcome.b_filter_reasons.reset_index(drop=True)
 
@@ -378,51 +613,92 @@ def build_sheet_b(outcome):
     status = pd.Series(B_STATUS_UNMATCHED, index=out.index, dtype=object)
     status = status.where(~is_matched, B_STATUS_MATCHED)
     status = status.where(~(is_missing_required & ~is_filtered), B_STATUS_MISSING_REQUIRED)
-    filtered_label = "未参与匹配(" + filter_reason + ")"
-    status = status.where(~is_filtered, filtered_label)
-    out["匹配状态"] = status
-    plan_values = b_id.map(outcome.B_plan_text_by_id)
-    plan_values = plan_values.where(~status.astype(str).str.startswith("未参与匹配"), None)
-    out.insert(out.columns.get_loc("匹配状态"), "B计划标签", plan_values)
-    # B 关联 e_id 输出对应 A 的编号；未匹配为空
+    status = status.where(~is_filtered, "未参与匹配(" + filter_reason + ")")
+
     b_to_a = _a_number_by_b(outcome)
-    out["关联e_id"] = b_id.map(b_to_a)
-    # 原招生计划表（A）的计划人数，单独加到 B 输出
-    out["招生计划人数"] = b_id.map(_a_plan_by_b(outcome))
-    if "计划人数" in out.columns:
-        cols = list(out.columns)
-        cols.remove("招生计划人数")
-        cols.insert(cols.index("计划人数") + 1, "招生计划人数")
-        out = out[cols]
-    out = out.drop(columns=[c for c in B_DROP_COLUMNS if c in out.columns])
-    # B 原始专业组代码常为空，组号在“专业组/专业组名称”里；输出时补齐，便于核对
-    if "专业组代码" in out.columns:
-        group_name_col = "专业组名称" if "专业组名称" in out.columns else "专业组"
-        if group_name_col in out.columns:
-            fallback = out[group_name_col].map(normalizer.group_from_name)
-            out["专业组代码"] = out["专业组代码"].where(
-                out["专业组代码"].notna(), fallback
-            )
-    out["院校"] = out["院校"].map(normalizer.norm_school)
+    values = {
+        "匹配状态": status,
+        "关联e_id": b_id.map(b_to_a),
+        "B_ID": b_id,
+    }
+    for logical, series in values.items():
+        orig = _original_name(cols, logical)
+        if orig is not None:
+            out[orig] = series.to_numpy()
+        else:
+            out[logical] = series.to_numpy()
+    school_col = _original_name(cols, config.B_COLUMNS["school_id"])
+    if school_col is not None:
+        out[school_col] = out[school_col].map(_display_school)
     return out
 
 
+def _output_number(value):
+    """t25 输出赋值有效值：数字/纯数字文本，0 有效；空/非法/非有限返回 None（不改 norm_number）。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, numbers.Real):
+        f = float(value)
+        return f if math.isfinite(f) else None
+    s = normalizer.norm_text(value)
+    if s is None or not normalizer._NUMBER_RE.fullmatch(s):
+        return None
+    f = float(s)
+    return f if math.isfinite(f) else None
+
+
 def build_sheet_match(outcome):
-    """匹配表：只含 MATCH，A 表字段 + B 表独有字段，按字段名取并集。"""
+    """匹配表：A 原列（缺失目标列追加）+ B 四元数据 + A 四判定 + 12 目标赋值。"""
+    out = _project_a_display(outcome)
     final = outcome.final.reset_index(drop=True)
-    is_match = (final["status"] == "MATCH").to_numpy()
+    display_b = _display_b_all(outcome)
+    b_log = outcome.B_all_raw.reset_index(drop=True)
+    b_ids = b_log["b_id"].tolist()
 
-    a_part = outcome.sheet_a.loc[is_match].reset_index(drop=True).copy()
-    a_cols = set(a_part.columns)
+    # 目标列名先按 strip 对应原表头；有原名则保留原名/位置，无才追加规范名
+    target_cols = {}
+    for target, _src in config.MATCH_SCORE_TARGETS:
+        orig = _original_name(out.columns, target)
+        if orig is None:
+            out[target] = None
+            target_cols[target] = target
+        else:
+            target_cols[target] = orig
 
-    bi = final.loc[is_match, "bi"].reset_index(drop=True).to_numpy()
-    b_part = outcome.sheet_b.set_index("b_id").reindex(bi).reset_index(drop=True)
-    assert len(b_part) == len(bi) and not b_part.index.isna().any(), \
-        "匹配表构建失败：final 中的 bi 必须都能在 B 表中找到"
-    # 同名 A 字段只保留 A 侧，B 只追加 A 没有的字段，避免 _A/_B 重复列
-    b_extra = b_part.drop(columns=[c for c in b_part.columns if c in a_cols], errors="ignore")
+    for meta in config.B_OUTPUT_META_COLUMNS:
+        orig = _original_name(display_b.columns, meta)
+        if orig is None:
+            print(f"[警告] B 输入缺少输出元数据列：{meta}，匹配表该列按空输出")
+            out[meta] = None
+        else:
+            mapping = dict(zip(b_ids, display_b[orig].tolist()))
+            out[meta] = final["bi"].map(mapping)
+    judgment = _judgment(outcome)
+    for col in config.MATCH_JUDGMENT_COLUMNS:
+        out[col] = judgment[col].to_numpy()
 
-    out = pd.concat([a_part, b_extra.reset_index(drop=True)], axis=1)
+    # t25：MATCH 逐 B 源字段判断；B 有效(含0)→基础与最近一年同时回填；
+    # B 空/缺源/非法→对应目标保留 A 原值；非 MATCH 12 目标保留 A 原值。
+    status = final["status"].astype(str).to_numpy()
+    bis = final["bi"].to_numpy()
+    for target, src in config.MATCH_SCORE_TARGETS:
+        col = target_cols[target]
+        src_col = _original_name(display_b.columns, src)
+        b_by_id = dict(zip(b_ids, display_b[src_col].tolist())) if src_col is not None else {}
+        original = out[col].tolist()
+        values = []
+        for i in range(len(final)):
+            if status[i] != "MATCH":
+                values.append(original[i])  # 用户最终口径：非 MATCH 保留 A 原值/类型
+                continue
+            bv = _output_number(b_by_id.get(bis[i]))
+            values.append(bv if bv is not None else original[i])
+        out[col] = values
+    # t31：匹配表只输出 MATCH 行；按 final 位置布尔数组过滤（不假设索引标签）
+    if len(out) != len(final):
+        raise FatalDataError(f"匹配表构建行数({len(out)})与final({len(final)})不一致")
+    keep = np.flatnonzero(status == "MATCH")
+    out = out.iloc[keep].reset_index(drop=True)
     return out
 
 
@@ -494,6 +770,10 @@ def print_stats(outcome, path, t0):
     print(f"被输出范围排除的 A 行数: {outcome.A_raw_rows - len(sheet_a)}")
     print(f"BSHEET 行数（B 表全量）: {len(sheet_b)}")
     print(f"匹配表行数（status=MATCH）: {len(sheet_match)}")
+    n_review = int((final["status"].astype(str) == "REVIEW").sum())
+    n_unmatch = int((final["status"].astype(str) == "UNMATCH").sum())
+    print(f"[输出] 匹配表仅写 MATCH 行：{len(sheet_match)} 条（A 范围 {len(sheet_a)} 条；"
+          f"REVIEW {n_review}、UNMATCH {n_unmatch} 不写入匹配表）")
     _print_counts("match_status 数量", STATUSES, final["status"])
     _print_counts("match_level 数量", LEVELS, final["level"])
     cn_labels = [config.LEVEL_CN[k] for k in LEVELS] + [config.NOT_MATCH_CN]
@@ -605,6 +885,90 @@ def write_keyword_report(outcome, path=None):
 
 
 # ============================================================
+# 硬规则诊断 CSV（Requirement 5 第 7、8 条）
+# ============================================================
+
+
+def _hard_rule_value_rows(outcome):
+    import hard_rules as hr
+
+    counts = {}
+
+    def add(rule, value, side, n):
+        key = (rule, value)
+        row = counts.setdefault(key, [0, 0])
+        row[0 if side == "A" else 1] += int(n)
+
+    def add_prof(series, side):
+        vals = series.map(hr.prof_values)
+        nonempty = vals.map(len) > 0
+        flat = vals[nonempty].explode()
+        for value, n in flat.value_counts().items():
+            add("专业标签", value, side, n)
+        empty = int((~nonempty).sum())
+        if empty:
+            add("专业标签", "（空）", side, empty)
+
+    def add_batch(series, side):
+        mapped = series.map(lambda v: normalizer.norm_text(v))
+        mapped = mapped.map(lambda v: "（空）" if v is None else v)
+        for value, n in mapped.value_counts().items():
+            add("批次性质", value, side, n)
+
+    a = outcome.A_scope_raw
+    b = getattr(outcome, "B_kept_raw", None)
+    if b is None:
+        b = outcome.B_all_raw
+    if config.A_PROF_COLUMN in a.columns:
+        add_prof(a[config.A_PROF_COLUMN], "A")
+    if config.A_BATCH_NATURE_COLUMN in a.columns:
+        add_batch(a[config.A_BATCH_NATURE_COLUMN], "A")
+    if config.B_PROF_COLUMN in b.columns:
+        add_prof(b[config.B_PROF_COLUMN], "B")
+    if config.B_BATCH_NATURE_COLUMN in b.columns:
+        add_batch(b[config.B_BATCH_NATURE_COLUMN], "B")
+    rows = []
+    for (rule, value), (na, nb) in counts.items():
+        rows.append({"规则": rule, "取值": value, "A侧行数": na, "B侧行数": nb,
+                     "仅一侧出现": "是" if (na == 0) != (nb == 0) else "否"})
+    rows.sort(key=lambda r: (r["规则"], r["取值"]))
+    return rows
+
+
+def _hard_rule_elim_rows(outcome):
+    stats = {"专业标签": [0, set(), set()], "批次性质": [0, set(), set()]}
+    records = getattr(outcome, "hard_rule_records", {})
+    for rec in records.values():
+        for a_pos, rejected in rec.get("rejected", {}).items():
+            for bid, fields in rejected:
+                for name in fields:
+                    row = stats[name]
+                    row[0] += 1
+                    row[1].add(a_pos)
+                    row[2].add(bid)
+    return [{"规则": name, "淘汰候选对数": stats[name][0],
+             "涉及A数": len(stats[name][1]), "涉及B数": len(stats[name][2])}
+            for name in ("专业标签", "批次性质")]
+
+
+def write_hard_rule_diagnostics(outcome, path):
+    """在结果工作簿旁写出两个硬规则诊断 CSV（utf-8-sig，后缀与结果文件一致）。"""
+    path = Path(path)
+    suffix = path.stem[len("匹配结果"):] if path.stem.startswith("匹配结果") else ""
+    out_dir = path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    value_csv = out_dir / f"硬规则取值对照{suffix}.csv"
+    elim_csv = out_dir / f"硬规则淘汰统计{suffix}.csv"
+    pd.DataFrame(_hard_rule_value_rows(outcome),
+                 columns=["规则", "取值", "A侧行数", "B侧行数", "仅一侧出现"]).to_csv(
+        value_csv, index=False, encoding="utf-8-sig", lineterminator="\n")
+    pd.DataFrame(_hard_rule_elim_rows(outcome),
+                 columns=["规则", "淘汰候选对数", "涉及A数", "涉及B数"]).to_csv(
+        elim_csv, index=False, encoding="utf-8-sig", lineterminator="\n")
+    return value_csv, elim_csv
+
+
+# ============================================================
 # 入口编排
 # ============================================================
 
@@ -666,27 +1030,52 @@ def main(argv=()):
     t0 = time.time()
     args = parse_args(argv)
     paths = resolve_run_paths(args)
+    # t24：输出不得等于任一输入，避免覆盖用户 A/B
+    out_abs = Path(paths.output).resolve()
+    for label, p in (("A", paths.input_a), ("B", paths.input_b)):
+        if out_abs == Path(p).resolve():
+            raise FatalDataError(f"输出路径不得与输入 {label} 相同：{paths.output}")
+    print(f"[路径] A 输入: {Path(paths.input_a).resolve()}")
+    print(f"[路径] B 输入: {Path(paths.input_b).resolve()}")
+    print(f"[路径] 输出:   {Path(paths.output).resolve()}")
+    print(f"[路径] 关键词报告: {Path(paths.keyword_report).resolve()}")
     config.validate_config()
-    plan_dict = plan_tags.load_plan_tag_dict()
+    plan_dict = None  # 计划标签已删除，不再读取 Detail-sort.xlsx
+
+    # Req10：先读两表原始表头，集中校验契约；之后才允许过滤/预筛/标准化/写出。
+    # O02：原始展示视图（原始头/原值/原类型）与逻辑视图（strip 头）分离。
+    B_display = loader.read_table(paths.input_b, paths.sheet_b, strip_headers=False)
+    A_display = loader.read_table(paths.input_a, paths.sheet_a, strip_headers=False)
+    b_original_columns = list(B_display.columns)
+    a_original_columns = list(A_display.columns)
+    A_raw = A_display.copy()
+    B_raw = B_display.copy()
+    A_raw.columns = loader._normalized_headers(A_raw.columns)
+    B_raw.columns = loader._normalized_headers(B_raw.columns)
+    loader.validate_input_contract(A_raw.columns, B_raw.columns)
 
     a_batch = loader.read_a_batch_table(config.A_BATCH_TABLE)
     prov_list = loader.read_province_batch_list(config.PROVINCE_BATCH_LIST, config.PROVINCE_BATCH_SHEET)
 
-    B_raw = loader.read_table(paths.input_b, paths.sheet_b)
     B_raw = loader.assign_b_ids(B_raw)
     loader.check_columns(B_raw, config.B_COLUMNS, "B")
     B_all_raw = B_raw  # 全量（check_columns 之后、filter_b 之前），BSHEET 使用
     b_filter_reasons = loader.filter_reasons(B_raw)
     B_kept, b_filter_report = loader.filter_b(B_raw)
 
-    A_raw = loader.read_table(paths.input_a, paths.sheet_a)
     loader.check_columns(A_raw, config.A_COLUMNS, "A")
     A_raw = loader.add_a_derived_columns(A_raw)
 
-    outcome = run_matching(A_raw, B_kept, a_batch, prov_list, config, plan_dict=plan_dict)
+    outcome = run_matching(A_raw, B_kept, a_batch, prov_list, config, plan_dict=plan_dict,
+                           output_dir=Path(paths.output).parent)
+    outcome.final = _mark_match_hits(outcome.final, outcome.A_std, outcome.B_std)
     outcome.b_filter_report = b_filter_report
     outcome.B_all_raw = B_all_raw
     outcome.b_filter_reasons = b_filter_reasons
+    outcome.a_original_columns = a_original_columns
+    outcome.b_original_columns = b_original_columns
+    outcome.A_display = A_display
+    outcome.B_display = B_display
 
     outcome.sheet_a = build_sheet_a(outcome)
     outcome.sheet_b = build_sheet_b(outcome)
@@ -697,6 +1086,7 @@ def main(argv=()):
         SHEET_NAME_B: outcome.sheet_b,
         SHEET_NAME_MATCH: outcome.sheet_match,
     }, paths.output)
+    write_hard_rule_diagnostics(outcome, path)
     print_stats(outcome, path, t0)
     print_unmatched_remarks(outcome)
     print_unmatched_major_keywords(outcome)

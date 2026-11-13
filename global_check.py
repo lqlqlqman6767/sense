@@ -62,21 +62,39 @@ def _rows_text(rows):
     return ",".join(str(r) for r in sorted(rows))
 
 
+def weak_text(weak):
+    """把 Diagnostics.weak / CandidateEntry.weak 转成“弱冲突：…”说明。"""
+    if not weak:
+        return ""
+    parts = []
+    for item in weak:
+        if isinstance(item, (tuple, list)):
+            parts.append(":".join(str(x) for x in item if x not in (None, "")))
+        else:
+            parts.append(str(item))
+    return "弱冲突：" + "、".join(p for p in parts if p)
+
+
 def detail_text(result):
     """非参与结果（REVIEW/U02、UNMATCH/U04、U05 …）的明细文本，供原样保留的结果使用。"""
     d = result.diagnostics
     if result.reason == "U02" and d.tied:
-        return "TIED=" + ",".join(d.tied)
-    if result.reason == "U04" and d.conflicts:
-        return "CONFLICTS=" + "|".join(
+        base = "TIED=" + ",".join(d.tied)
+    elif result.reason == "U04" and d.conflicts:
+        base = "CONFLICTS=" + "|".join(
             f"{b}:{','.join(config.FIELD_LABELS.get(f, f) for f in fields)}"
             for b, fields in d.conflicts
         )
-    if result.reason == "U05" and d.missing:
-        return "MISSING=" + ",".join(config.FIELD_LABELS.get(f, f) for f in d.missing)
-    if d.u03_detail:
-        return d.u03_detail
-    return ""
+    elif result.reason == "U05" and d.missing:
+        base = "MISSING=" + ",".join(config.FIELD_LABELS.get(f, f) for f in d.missing)
+    elif d.u03_detail:
+        base = d.u03_detail
+    else:
+        base = ""
+    wt = weak_text(d.weak)
+    if wt:
+        return (base + "；" + wt) if base else wt
+    return base
 
 
 def _risk_with_fallback(risk):
@@ -262,6 +280,11 @@ def allocate(results, edge_keys=None):
                     first_match += 1
                 else:
                     e = priorities[a][ptr[a]][0]
+                    if e.weak:
+                        out[a] = _unmatched(
+                            results[a], "U02", weak_text(e.weak))
+                        tie_group_u02 += 1
+                        continue
                     out[a] = FinalResult(
                         a_pos=r.a_pos, a_row=r.a_row, status="MATCH", bi=e.bi,
                         rule=e.rule, level=e.level, evidence=dict(e.evidence),
