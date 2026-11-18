@@ -24,10 +24,10 @@ def resolve_path(p):
 
 
 INPUT_A = resolve_path(r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版\广东四川安徽_eric.xlsx")
-INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-11\广东.xlsx")
+INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-11\四川(2).xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
-OUTPUT = resolve_path("output/四川匹配结果_V2.xlsx")
+OUTPUT = resolve_path("output/四川匹配结果_V3.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
 SHEET_A = 0
 SHEET_B = 0
@@ -223,7 +223,7 @@ CLAIM_RELEASE = {
     "major_group": False, "major_code": False,
 }
 SIMILARITY_FALLBACK_ENABLED = True
-SIMILARITY_THRESHOLD = 0.20
+SIMILARITY_THRESHOLD = 0.10
 SIMILARITY_GAP = 0.0
 # (标准省份或 "*", 批次主体) -> 规范批次名
 BATCH_ALIAS = {

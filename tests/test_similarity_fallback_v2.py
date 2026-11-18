@@ -155,7 +155,7 @@ def test_review_is_eligible_for_similarity():
     assert n == 1 and out.iloc[0]["status"] == "MATCH"
 
 def test_config_defaults_threshold_and_gap():
-    assert config.SIMILARITY_THRESHOLD == 0.20
+    assert config.SIMILARITY_THRESHOLD == 0.10
     assert config.SIMILARITY_GAP == 0.0
 
 def test_campus_cleaning_keeps_same_parenthesis_features():
@@ -190,3 +190,141 @@ def test_punctuation_only_not_valid_and_no_fake_score():
                           ["公费师范生;成都市金堂县", "；，"])
     out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0)
     assert n == 2 and out.iloc[1]["reason_detail"] == "残余唯一"
+
+def test_tie_uses_label_evidence_not_row_or_bid():
+    A, B, final = _frames(["ABC"], ["ABC", "ABC"])
+    A["prof_set"] = [frozenset()]
+    B["prof_set"] = [frozenset({"地方专项"}), frozenset()]
+    out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0)
+    assert n == 1
+    assert out.iloc[0]["bi"] == "B_00000003"  # 双方空标签优于单侧空
+
+
+def test_text_score_still_beats_label_evidence():
+    A, B, final = _frames(["ABC"], ["ABC", "AB"])
+    A["prof_set"] = [frozenset()]
+    # 文本更高的 B0 即使标签单侧空，也不能被文本较低的 B1 反超
+    B["prof_set"] = [frozenset({"地方专项"}), frozenset()]
+    out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0)
+    assert n == 1 and out.iloc[0]["bi"] == "B_00000002"
+
+def test_no_text_a_pairs_only_same_existence_b():
+    # A 无文本；两条 B 都无文本 -> 双方都无备注，可凭标签/证据唯一
+    A, B, final = _frames([""], ["", ""])
+    A["prof_set"] = [frozenset()]
+    B["prof_set"] = [frozenset({"地方专项"}), frozenset()]
+    out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0)
+    assert n == 1 and out.iloc[0]["bi"] == "B_00000003"
+    # A 无文本但所有 B 都有关键字：不得凭空选
+    A2, B2, final2 = _frames([""], ["ABC", "DEF"])
+    _, n2 = sf.run_fallback(A2, B2, final2, threshold=0.2, gap=0.0)
+    assert n2 == 0
+
+
+def test_no_text_a_single_empty_b_pairs():
+    A, B, final = _frames([""], [""])
+    out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0)
+    assert n == 1 and out.iloc[0]["reason_detail"] == "备注存在性一致"
+
+
+# ---- 对抗性回归：无备注兜底必须“双方互相唯一”，不得按行序抢占 ----
+def _detail_frames(a, b):
+    """a/b: list of dict(text, subject, prof, major, group, batch)。"""
+    A = pd.DataFrame({
+        "a_pos": range(len(a)),
+        "school_id": [x.get("school", "S") for x in a],
+        "province": ["广东"] * len(a),
+        "major_base": [x.get("major", "法学") for x in a],
+        "collect": [False] * len(a),
+        "subject": [x.get("subject", "历史") for x in a],
+        "prof_set": [frozenset(x.get("prof", [])) for x in a],
+        "major_group": [x.get("group") for x in a],
+        "batch_nature": [x.get("batch") for x in a],
+        "layer": [None] * len(a),
+        "keyword_mask": [0] * len(a),
+        "remark_mask": [0] * len(a),
+        "remark_struct_score": [0] * len(a),
+        "remark_struct_penalty": [0] * len(a),
+        "similarity_text": [x.get("text", "") for x in a],
+    })
+    B = pd.DataFrame({
+        "b_pos": range(len(b)),
+        "b_id": [f"B_{i + 2:08d}" for i in range(len(b))],
+        "school_id": [x.get("school", "S") for x in b],
+        "province": ["广东"] * len(b),
+        "major_base": [x.get("major", "法学") for x in b],
+        "collect": [False] * len(b),
+        "subject": [x.get("subject", "历史") for x in b],
+        "prof_set": [frozenset(x.get("prof", [])) for x in b],
+        "major_group": [x.get("group") for x in b],
+        "batch_nature": [x.get("batch") for x in b],
+        "layer": [None] * len(b),
+        "keyword_mask": [0] * len(b),
+        "remark_mask": [0] * len(b),
+        "remark_struct_score": [0] * len(b),
+        "remark_struct_penalty": [0] * len(b),
+        "similarity_text": [x.get("text", "") for x in b],
+    })
+    final = pd.DataFrame({
+        "status": ["REVIEW"] * len(a), "bi": [None] * len(a), "rule": [None] * len(a),
+        "level": [None] * len(a), "reason": ["U02"] * len(a),
+        "reason_detail": [()] * len(a), "risk": [()] * len(a), "assignable": [False] * len(a),
+    })
+    return A, B, final
+
+
+def _hard_guard(stage, A, B, a, b):
+    ar, br = A.iloc[a], B.iloc[b]
+    for col in ("subject", "major_group", "batch_nature"):
+        x, y = ar.get(col), br.get(col)
+        if x is not None and y is not None and str(x) != str(y):
+            return False
+    return True
+
+
+def _run_detail(a, b):
+    A, B, final = _detail_frames(a, b)
+    out, n = sf.run_fallback(A, B, final, threshold=0.2, gap=0.0, guard=_hard_guard)
+    return out, n
+
+
+NT = {"text": ""}
+
+
+def test_no_text_two_a_one_b_stays_review():
+    # 2 条无备注 A 争 1 条无备注 B：不能按行序给第一条
+    _, n = _run_detail([NT, NT], [NT])
+    assert n == 0
+
+
+def test_no_text_two_a_two_b_stays_review():
+    _, n = _run_detail([NT, NT], [NT, NT])
+    assert n == 0
+
+
+def test_no_text_one_a_two_b_stays_review():
+    _, n = _run_detail([NT], [NT, NT])
+    assert n == 0
+
+
+def test_no_text_cross_major_and_label_rejected():
+    # 跨专业、跨专业标签都不能互配
+    _, n1 = _run_detail([NT], [{"text": "", "major": "行政管理"}])
+    assert n1 == 0
+    _, n2 = _run_detail([NT], [{"text": "", "prof": ["地方专项"]}])
+    assert n2 == 0
+
+
+def test_no_text_hard_conflict_rejected():
+    _, n1 = _run_detail([{"text": "", "subject": "历史"}], [{"text": "", "subject": "物理"}])
+    assert n1 == 0
+    _, n2 = _run_detail([{"text": "", "group": "202"}], [{"text": "", "group": "208"}])
+    assert n2 == 0
+    _, n3 = _run_detail([{"text": "", "batch": "普通类"}], [{"text": "", "batch": "提前批"}])
+    assert n3 == 0
+
+
+def test_no_text_a_with_text_b_not_forced():
+    # A 有备注、B 无备注：没有证据，不硬配
+    _, n = _run_detail([{"text": "甲"}], [{"text": ""}])
+    assert n == 0
