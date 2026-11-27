@@ -310,14 +310,16 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
         a_pos = rem_a[0]; b_pos, b_id = rem_b[0]
         at = _row_text(A_std.iloc[a_pos])
         bt = _row_text(B_std.iloc[b_pos])
-        if _has_text(at) and _has_text(bt):
-            continue  # 双方都有有效 token 却低于下限：不允许用“唯一”绕过
+        score = similarity_score(at, bt)
+        # 组内只剩这一对：相似度 > 0 就可以配；双方都有文本但相似度为 0 仍不配
+        if _has_text(at) and _has_text(bt) and score <= 0:
+            continue
         if guard is not None and not guard("similarity_residual", A_std, B_std, a_pos, b_pos):
             continue
         _assign(final, A_std, B_std, a_pos, b_pos, b_id, "残余唯一")
         if trace is not None:
             trace.append({"kind": "selected", "a_pos": a_pos, "b_pos": b_pos,
-                          "b_id": b_id, "score": 0.0, "reason": "residual_unique"})
+                          "b_id": b_id, "score": score, "reason": "residual_unique"})
         used_a.add(a_pos); used_b.add(b_pos)
         added += 1
 

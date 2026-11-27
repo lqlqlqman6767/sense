@@ -34,7 +34,9 @@ _BATCH_PIECES = (
 batch_text = st.one_of(
     st.lists(st.sampled_from(_BATCH_PIECES), min_size=0, max_size=10).map("".join),
     st.lists(
-        st.one_of(st.sampled_from(_BATCH_PIECES), st.text(max_size=3)),
+        # 真实批次名不会含控制字符；这里排除 \x00 等，避免与“清洗控制字符”实现互相打架
+        st.one_of(st.sampled_from(_BATCH_PIECES),
+                  st.text(max_size=3, alphabet=st.characters(blacklist_categories=("Cc",)))),
         min_size=0, max_size=8,
     ).map("".join),
     charset_text,

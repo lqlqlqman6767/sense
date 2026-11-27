@@ -32,6 +32,7 @@ import pandas as pd
 import config
 import conflict_check
 import diagnostics
+import hard_rules as hr
 import hard_rules_pipeline as hrp
 import loader
 import normalizer
@@ -205,6 +206,257 @@ def _build_final(A_std, results, bulk):
     return final
 
 
+def _reassign_released_by_similarity(final, A_std, B_std, guard=None):
+    """冲突释放重配：把 U03（B 资源冲突）的 A 放回池子，与同组 B 按备注相似度重配。
+
+    规则：
+    - 只处理 reason=U03 的 A（被冲突挡住的那些）；正常匹配不动。
+    - 优先拿空闲 B；若目标 B 已被占用，且本 A 与它的相似度**严格更高**，则接替，
+      原持有者被释放后继续参与（可再去争别的 B）。
+    - 相似度 0 不配；同分不按行号/ID 破。
+    - 全轮按相似度从高到低处理，受 guard（硬规则）约束，保持严格一对一。
+    """
+    keys = ["school_id", "province", "major_base", "collect"]
+    status = final["status"].tolist()
+    bi_col = final["bi"].tolist()
+    rule_col = final["rule"].tolist()
+    level_col = final["level"].tolist()
+    reason_col = final["reason"].tolist()
+    detail_col = final["reason_detail"].tolist()
+    risk_col = final["risk"].tolist()
+    assign_col = final["assignable"].tolist()
+    a_rows = final["a_row"].tolist()
+
+    b_ids = [str(x) for x in B_std["b_id"].tolist()]
+    b_group = [tuple(B_std.iloc[j][k] for k in keys) for j in range(len(B_std))]
+
+    owners = {}
+    for i, (st, bi) in enumerate(zip(status, bi_col)):
+        if st == "MATCH" and bi is not None:
+            owners[str(bi)] = i
+
+    def _sim(i, j):
+        return similarity_fallback.score_pair(A_std.iloc[i], B_std.iloc[j])
+
+    def _txt(v):
+        if v is None:
+            return ""
+        try:
+            if v != v:          # NaN
+                return ""
+        except Exception:       # noqa: BLE001
+            return ""
+        return str(v).strip()
+
+    def _evidence(i, j):
+        """冲突释放的候选证据分：双方都有且一致才加分，一方缺失不加不减。
+
+        权重：科类 8，专业组 4，批次性质 4，标签（等集 6 / 子集 4 / 都空 2 / 单侧空 0），
+        性别 1，关键词共同命中每个 2，备注相似度按原值（0–1）计入。
+        """
+        a, b = A_std.iloc[i], B_std.iloc[j]
+        pts = 0.0
+        for col, w in (("subject", 8.0), ("major_group", 4.0), ("batch_nature", 4.0)):
+            va, vb = _txt(a.get(col)), _txt(b.get(col))
+            if va and vb and va == vb:
+                pts += w
+        pa, pb = a.get("prof_set"), b.get("prof_set")
+        cat = hr.prof_category(pa, pb)
+        if cat == "consistent":
+            pts += 6.0 if pa == pb else 4.0
+        elif cat == "both_empty":
+            pts += 2.0
+        ga, gb = _txt(a.get("gender")), _txt(b.get("gender"))
+        if ga and gb and ga == gb:
+            pts += 1.0
+        ka = int(a.get("keyword_mask", 0) or 0)
+        kb = int(b.get("keyword_mask", 0) or 0)
+        pts += 2.0 * (ka & kb).bit_count()
+        pts += _sim(i, j)
+        return round(pts, 6)
+
+    # 只给“被冲突挡住”的 A 建边
+    movers = [i for i in range(len(final))
+              if status[i] != "MATCH" and str(reason_col[i]) == "U03"]
+    if not movers:
+        return final, 0
+
+    edges = []
+    for i in movers:
+        ag = tuple(A_std.iloc[i][k] for k in keys)
+        for j, bg in enumerate(b_group):
+            if bg != ag:
+                continue
+            score = _sim(i, j)
+            if score <= 0:
+                continue
+            if not conflict_check.check_pair(A_std, B_std, i, j, scope="standard").ok:
+                continue
+            if guard is not None and not guard("release", A_std, B_std, i, j):
+                continue
+            edges.append((_evidence(i, j), i, j))
+    edges.sort(key=lambda x: (-x[0], x[1], x[2]))
+
+    added = 0
+    assigned = set()
+    blocked = set()
+    while True:
+        pick = None
+        for pts, i, j in edges:
+            if j in blocked:
+                continue
+            if i in assigned or status[i] == "MATCH":
+                continue
+            bid = b_ids[j]
+            owner = owners.get(bid)
+            # 证据分相同者不配：这条 B 有多条未分配 A 以同样证据求取 -> 全部放弃
+            rivals = [x for x in edges if x[2] == j and x[0] == pts
+                      and x[1] not in assigned and status[x[1]] != "MATCH"]
+            if len(rivals) > 1:
+                blocked.add(j)
+                continue
+            if owner is None:
+                pick = (pts, i, j, None)
+                break
+            if owner == i:
+                continue
+            owner_pts = _evidence(owner, j)
+            if pts > owner_pts:
+                pick = (pts, i, j, owner)
+                break
+            if pts == owner_pts:
+                # 与现持有者证据相同：不配
+                blocked.add(j)
+        if pick is None:
+            break
+        pts, i, j, owner = pick
+        if owner is not None:
+            # 释放原持有者
+            status[owner] = "REVIEW"
+            bi_col[owner] = None
+            rule_col[owner] = None
+            level_col[owner] = None
+            reason_col[owner] = "U03"
+            # 保留冲突上下文（哪条 B、和谁争），不要写成无竞争者信息的句子，
+            # 否则后续 REVIEW 补救会把它当成“组内唯一 A”而乱配。
+            detail_col[owner] = (f"{config.U03_MARK};B_ID={bid};"
+                                 f"A_ROWS={int(a_rows[owner])},{int(a_rows[i])}")
+            risk_col[owner] = ()
+            assign_col[owner] = False
+            owners.pop(b_ids[j], None)
+            assigned.discard(owner)
+        status[i] = "MATCH"
+        bi_col[i] = b_ids[j]
+        rule_col[i] = config.RULE_SIMILARITY
+        level_col[i] = "WEAK"
+        reason_col[i] = None
+        detail_col[i] = f"冲突释放相似度{score:.6f}"
+        assign_col[i] = True
+        owners[b_ids[j]] = i
+        assigned.add(i)
+        added += 1
+
+    final = final.copy()
+    final["status"] = status
+    final["bi"] = bi_col
+    final["rule"] = rule_col
+    final["level"] = level_col
+    final["reason"] = reason_col
+    final["reason_detail"] = detail_col
+    final["risk"] = risk_col
+    final["assignable"] = assign_col
+    return final, added
+
+
+def _final_unique_pair(final, A_std, B_std):
+    """最终一对一兜底：同一范围（院校/省份/专业主体/征集）里，剩下的 A 与 B
+    一对一且硬规则不冲突，就直接配上。
+
+    科类只用于“区分”：
+    - 双方都有科类：相同 > 不同（不同本来就被硬规则判冲突，不会成对）
+    - 只有一方有科类：按“未知”处理，仍可配
+    歧义时优先选科类相同的那一对；仍分不出唯一就不配。
+    """
+    keys = ("school_id", "province", "major_base", "collect")
+    used_b = {str(x) for x in final.loc[final["status"] == "MATCH", "bi"].dropna()}
+
+    free_a = {}
+    for i in range(len(final)):
+        if final.at[i, "status"] == "MATCH":
+            continue
+        row = A_std.iloc[i]
+        k = tuple(row.get(x) for x in keys)
+        free_a.setdefault(k, []).append(i)
+
+    free_b = {}
+    for j in range(len(B_std)):
+        bid = str(B_std.iloc[j]["b_id"])
+        if bid in used_b:
+            continue
+        row = B_std.iloc[j]
+        k = tuple(row.get(x) for x in keys)
+        free_b.setdefault(k, []).append(j)
+
+    def _subject_rel(i, j):
+        sa, sb = A_std.iloc[i].get("subject"), B_std.iloc[j].get("subject")
+        sa = None if sa is None or str(sa).strip() == "" else str(sa)
+        sb = None if sb is None or str(sb).strip() == "" else str(sb)
+        if sa is None or sb is None:
+            return 1          # 一方未知：不比较
+        return 2 if sa == sb else 0
+
+    def _pref(i, j):
+        """区分依据：专业标签（相同 > 子集 > 都空 > 单侧空）优先，其次科类。"""
+        prof = hr.prof_pref(A_std.iloc[i].get("prof_set"), B_std.iloc[j].get("prof_set"))
+        return (prof, _subject_rel(i, j))
+
+    added = 0
+    for k, a_list in free_a.items():
+        b_list = free_b.get(k, [])
+        if not a_list or not b_list:
+            continue
+        a_left, b_left = list(a_list), list(b_list)
+        while True:
+            pairs = []
+            for i in a_left:
+                for j in b_left:
+                    if _subject_rel(i, j) == 0:       # 双方科类都有且不同：冲突
+                        continue
+                    if not conflict_check.check_pair(A_std, B_std, i, j,
+                                                     scope="standard").ok:
+                        continue
+                    pairs.append((_pref(i, j), i, j))
+            if not pairs:
+                break
+            best = {}
+            for pref, i, _j in pairs:
+                if i not in best or pref > best[i]:
+                    best[i] = pref
+            cand = [(pref, i, j) for pref, i, j in pairs if pref == best[i]]
+            picked = None
+            for _pref_v, i, j in cand:
+                if sum(1 for x in cand if x[1] == i) == 1 and \
+                        sum(1 for x in cand if x[2] == j) == 1:
+                    picked = (i, j)
+                    break
+            if picked is None:
+                break
+            i, j = picked
+            bid = str(B_std.iloc[j]["b_id"])
+            final.at[i, "status"] = "MATCH"
+            final.at[i, "bi"] = bid
+            final.at[i, "rule"] = config.RULE_SIMILARITY
+            final.at[i, "level"] = "WEAK"
+            final.at[i, "reason"] = None
+            final.at[i, "reason_detail"] = "最终一对一"
+            final.at[i, "assignable"] = True
+            used_b.add(bid)
+            a_left.remove(i)
+            b_left.remove(j)
+            added += 1
+    return final, added
+
+
 def _unmatched_remark_counts(b_report):
     """未命中任何备注标签的原文 -> 出现次数（Req 11.14）。"""
     counts = Counter()
@@ -343,6 +595,9 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
     with stage("全局唯一检查", len(A_std), seconds):
         finals, alloc_stats = allocate(results, index.frame)
         final = _build_final(A_std, finals, bulk)
+        final, released_count = _reassign_released_by_similarity(
+            final, A_std, B_std, guard=remedy_guard)
+        print(f"[冲突释放] 相似度重配 {released_count} 条")
         final, fallback_count = apply_review_fallback(
             final, A_std, B_std, A_raw=A_scope_raw, B_raw=B_kept, guard=remedy_guard)
         final, second_count = apply_second_pass(A_std, B_std, final, guard=remedy_guard)
@@ -373,6 +628,8 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
             A_std, B_std, final,
             guard=lambda stage, A, B, a, b: conflict_check.check_pair(A, B, a, b, scope="claim").ok)
         print(f"[R704相似度] {r704_added} 条")
+        final, last_pair_added = _final_unique_pair(final, A_std, B_std)
+        print(f"[最终一对一] {last_pair_added} 条")
         final = hrp.apply_u04(final, rec1, cs)
         final = _mark_r705(final, A_std, B_std)
         final = _clear_match_reason(final)

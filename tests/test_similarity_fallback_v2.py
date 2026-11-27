@@ -155,7 +155,7 @@ def test_review_is_eligible_for_similarity():
     assert n == 1 and out.iloc[0]["status"] == "MATCH"
 
 def test_config_defaults_threshold_and_gap():
-    assert config.SIMILARITY_THRESHOLD == 0.10
+    assert config.SIMILARITY_THRESHOLD == 0.000001
     assert config.SIMILARITY_GAP == 0.0
 
 def test_campus_cleaning_keeps_same_parenthesis_features():

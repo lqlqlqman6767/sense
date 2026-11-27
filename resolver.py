@@ -163,6 +163,7 @@ def _major_tag_fields(A_std, B_std, a_pos, b_pos):
     - state: MATCH（完全一致）/ UNKNOWN（A 比 B 多标签）/ CONFLICT（B 有 A 缺失的标签）
     - penalty: 64 * B 有而 A 缺的标签数 + A 有而 B 多的标签数
       缺失 B 标签权重更高；用于 key_code 相同时的细粒度择优。
+      B 完全没有关键词时，A 的“多余”无处可比，不计惩罚。
     """
     a_col = "keyword_mask" if "keyword_mask" in A_std.columns else "remark_mask"
     b_col = "keyword_mask" if "keyword_mask" in B_std.columns else "remark_mask"
@@ -176,7 +177,8 @@ def _major_tag_fields(A_std, B_std, a_pos, b_pos):
         missing_bits = b & ~a
         extra_bits = a & ~b
         state[i] = CONFLICT if missing_bits else (UNKNOWN if extra_bits else MATCH)
-        penalty[i] = 64 * missing_bits.bit_count() + extra_bits.bit_count()
+        extra_pen = 0 if b == 0 else extra_bits.bit_count()
+        penalty[i] = 64 * missing_bits.bit_count() + extra_pen
         common[i] = int((a & b).bit_count())
     return state, penalty, common
 

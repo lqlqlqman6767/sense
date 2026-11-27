@@ -39,10 +39,10 @@ def prof_category(sa, sb):
 
 
 def prof_pref(sa, sb):
-    """排序用：2=双方非空且一致，1=双方都空，0=仅一方为空。"""
+    """排序用：3=双方非空且完全相同，2=一方为另一方真子集，1=双方都空，0=仅一方为空。"""
     cat = prof_category(sa, sb)
     if cat == "consistent":
-        return 2
+        return 3 if sa == sb else 2
     if cat == "both_empty":
         return 1
     return 0
