@@ -15,6 +15,9 @@ env/
 .testtmp/
 testtmp/
 output/_testtmp/
+/tmp*/
+.idea/
+**/.idea/
 
 # Generated outputs and large data
 output/

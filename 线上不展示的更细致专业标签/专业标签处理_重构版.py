@@ -24,10 +24,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RULE_PATH = os.path.join(BASE_DIR, r"规则表/各省份升学路径细分.xlsx")
 
 # 支持：单个文件 或 目录
-INPUT_PATH = r"D:\广东四川安徽.xlsx"
+INPUT_PATH = r"C:\Users\kaopuai\Downloads\XX.xlsx"
 # 说明：原版把 OUTPUT_DIR 当“输出目录”用（os.makedirs + join），这里保持同样的语义，
 # 产物落盘位置与原来完全一致，不改动。
-OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版.xlsx"
+OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版"
 
 # ---- 输出开关 ----
 # 开关A：是否写回/显示“专业全称”列（只影响输出列，不影响内部用于匹配的合成文本）
@@ -1653,15 +1653,43 @@ def iter_cells(unit: bytes):
 
 
 def patch_dimension(head: bytes, new_col: str) -> bytes:
-    """把 <dimension ref="A1:BP956208"/> 的右边界改成新列（没有该标签就跳过）。"""
+    """把 <dimension ref="A1:BP956208"/> 的右边界改成新列。
+
+    大小都改：源表若带 A1:XFD... 这类脏 dimension，也要一并纠正到真实末列。
+    """
     m = re.search(rb'<dimension ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"', head)
     if not m:
         return head
-    if col_index(new_col) <= col_index(m.group(3).decode()):
+    if col_index(new_col) == col_index(m.group(3).decode()):
         return head
     new_ref = (b'<dimension ref="' + m.group(1) + m.group(2) + b":"
                + new_col.encode() + m.group(4) + b'"')
     return head[:m.start()] + new_ref + head[m.end():]
+
+
+def trim_cols(head: bytes, max_col: int) -> bytes:
+    """把 <cols> 里超出实际表宽的列宽定义裁掉。
+
+    源表常在 Excel 里对整列设过格式，<col min="51" max="16376"/> 这种会把工作表
+    撑成一万多列，打开后滚动条很长、也容易看错列，这里按真实表宽收掉。
+    """
+    if b"<col " not in head:
+        return head
+
+    def _fix(m):
+        tag = m.group(0)
+        mn = re.search(rb'min="(\d+)"', tag)
+        mx = re.search(rb'max="(\d+)"', tag)
+        if not mn or not mx:
+            return tag
+        a, b = int(mn.group(1)), int(mx.group(1))
+        if a > max_col:
+            return b""
+        if b > max_col:
+            return tag.replace(b'max="%d"' % b, b'max="%d"' % max_col)
+        return tag
+
+    return re.sub(rb"<col [^>]*/>", _fix, head)
 
 
 def build_cell(ref: bytes, text: str) -> bytes:
@@ -1685,6 +1713,12 @@ REQUIRED_COLS = (DB_COL_PROVINCE, DB_COL_MAJOR_NAME, DB_COL_MAJOR_DIR, DB_COL_MA
 
 # 行内单元格引用的列字母重排（往表中间插列时用）
 _SHIFT_PAT = re.compile(rb'<c r="([A-Z]+)(\d+)"')
+# 有些源表在 Excel 里设置过“整列格式”，行尾会拖着一串列号远超表宽的空单元格
+# （如 XEJ..XFD，列号 16358~16384）。OOXML 要求一行内单元格按列号升序，
+# 追加的新列如果排在这些单元格后面就成了乱序，Excel 会直接忽略它（数据其实在，
+# 但打开看不到）。所以追加前必须把这类空单元格清掉。
+_BEYOND_EMPTY = re.compile(rb'<c r="[A-Z]{3,}\d+"[^>]*/>')
+_BEYOND_ANY = re.compile(rb'<c r="[A-Z]{3,}\d+"')
 
 
 class ExtraCol:
@@ -1716,7 +1750,7 @@ class WriteOptions:
 class SheetPlan:
     __slots__ = ("col_of", "extras", "inserted", "max_col", "final_max_col",
                  "shift_map", "shift_repl", "read_std", "read_batch",
-                 "col_num", "remap", "insert_specs", "projecting")
+                 "col_num", "remap", "insert_specs", "projecting", "strip_beyond")
 
     def __init__(self, col_of, extras, inserted, max_col, final_max_col,
                  shift_map, read_std, read_batch, remap):
@@ -1742,6 +1776,8 @@ class SheetPlan:
                 pat = re.compile(rb'<c r="(?:[%s]|[A-Z][A-Z])\d+"' % allowed)
             self.insert_specs.append((pat, ex.ref_prefix, ex.kind))
         self.projecting = bool(shift_map) or bool(inserted)
+        # 表宽 < 703 时，三字母列（AAA 起）必然在表外，才敢按“超宽单元格”清理
+        self.strip_beyond = final_max_col < 703
         get = shift_map.get
 
         def _repl(mo):
@@ -1770,10 +1806,14 @@ def make_plan(header_unit: bytes, strings: list[str], options: WriteOptions, hea
     col_of, max_col = parse_header(header_unit, strings)
     if any(c not in col_of for c in REQUIRED_COLS):
         return None
-    # 表头只到第 68 列、但数据行里可能有更靠右的列，取二者较大值，避免新列覆盖已有数据
+    # 表头只到第 68 列、但数据行里可能有更靠右的列，取二者较大值；
+    # 但 Excel 里“整列设置格式”会把 dimension 撑到 XFD(16384)，这种脏值必须忽略，
+    # 否则新列会被算到一千多列之后去。
     m = re.search(rb'<dimension ref="[A-Z]+\d+:([A-Z]+)\d+"', head) if head else None
     if m:
-        max_col = max(max_col, col_index(m.group(1).decode()))
+        dim_col = col_index(m.group(1).decode())
+        if dim_col <= max_col + 64:
+            max_col = max(max_col, dim_col)
 
     # ---- 要插进表中间的列（按原脚本位置：批次类型在“批次”后、国标代码在“专业名称”后）----
     read_std = (SW_ADD_STANDARD_CODE
@@ -2022,6 +2062,7 @@ def process_sheet(zf_in: zipfile.ZipFile, zout: zipfile.ZipFile, member: str,
     all_cols = plan.inserted + extras
     if all_cols:
         head = patch_dimension(head, col_letters(all_cols[-1].index))
+        head = trim_cols(head, all_cols[-1].index)
 
     rows = 0
     limited = False
@@ -2049,9 +2090,16 @@ def process_sheet(zf_in: zipfile.ZipFile, zout: zipfile.ZipFile, member: str,
                 progress.batch_hits += 1
             unit = transform_row(plan, unit, rn,
                                  {"std_code": std_code, "batch_type": batch_type})
+            if plan.strip_beyond:
+                unit = _BEYOND_EMPTY.sub(b"", unit)
             extra = build_extra_cells(extras, rn, labels, hits, full)
             if extra:
-                buf += unit[:-6] + extra + b"</row>"
+                mo = _BEYOND_ANY.search(unit) if plan.strip_beyond else None
+                if mo is not None:
+                    p = mo.start()
+                    buf += unit[:p] + extra + unit[p:]
+                else:
+                    buf += unit[:-6] + extra + b"</row>"
             else:
                 buf += unit
             if LIMIT_ROWS and rows >= LIMIT_ROWS:

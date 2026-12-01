@@ -22,7 +22,19 @@ pytest==9.1.1  hypothesis==6.169.2（仅测试用）
 
 ---
 
-## 二、快速开始（3 步）
+## 二、快速开始
+
+### 2.1 从 GitHub 克隆
+
+> 仓库根目录**就是本项目根目录**（`main.py` 直接在根下），克隆后不需要再进 `ABC` 子目录。
+
+```powershell
+git clone -b refactor-20261110 https://github.com/lqlqlqman6767/sense.git
+cd sense
+pip install -r requirements.txt
+```
+
+### 2.2 配置并运行（3 步）
 
 1. 打开 `config.py`，改顶部 4 个路径：
 
@@ -36,7 +48,6 @@ KEYWORD_REPORT= resolve_path("output/备注关键词候选.csv")
 2. 保存，直接运行（IDE 的“运行参数”留空）：
 
 ```powershell
-cd C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC
 python main.py
 ```
 
