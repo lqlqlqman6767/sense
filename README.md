@@ -180,18 +180,97 @@ python main.py --input-a A.xlsx --input-b B.xlsx --output 独立目录\匹配结
 ## 八、测试
 
 ```powershell
+# 全量（约 1 分钟）
 python -m pytest tests -q -p no:cacheprovider
+
+# 单个文件
+python -m pytest tests/test_v3_rules.py -q -p no:cacheprovider
+
+# 关键词过滤
+python -m pytest tests -q -k "similarity or r704"
 ```
 
 当前：**556 passed, 2 skipped**。
 
-结果生成后可跑严格自检（会逐列核对三张表与原表）：
+### 测试文件（均在 `ABC/tests/` 下）
 
-```powershell
-python selftest_new_schema.py --input-a A.xlsx --input-b B.xlsx --output 匹配结果.xlsx
-```
+公共文件：
 
----
+- `tests/conftest.py` —— pytest 公共配置（sys.path、Hypothesis profile、真实数据防护）
+- `tests/factories.py` —— 合成 A/B 表、批次表、省份清单的夹具
+- `tests/reference.py` —— 测试用朴素参考实现（不进入生产）
+- `tests/strategies.py` —— Hypothesis 生成器
+
+用例文件（按主题）：
+
+**规则与标签**
+
+- `tests/test_v3_rules.py`
+- `tests/test_v3_fixes.py`
+- `tests/test_rank_key.py`
+- `tests/test_weak_conflict.py`
+- `tests/test_professional_label_migration.py`
+- `tests/test_remark_keyword_additions.py`
+- `tests/test_tag_mask_examples.py`
+- `tests/test_hard_rule_diagnostics.py`
+- `tests/test_conflict_check.py`
+
+**分配与兜底**
+
+- `tests/test_global_check.py`
+- `tests/test_resolver_decide.py`
+- `tests/test_resolver_edges.py`
+- `tests/test_r703_r704.py`
+- `tests/test_similarity_fallback_v2.py`
+- `tests/test_gender.py`
+
+**标准化**
+
+- `tests/test_normalizer.py`
+- `tests/test_normalize_tables.py`
+- `tests/test_batch_tables.py`
+- `tests/test_batch_early.py`
+- `tests/test_field_sources.py`
+- `tests/test_subject_b_examples.py`
+- `tests/test_vec_map.py`
+
+**属性测试（hypothesis）**
+
+- `tests/test_prop_batch_clean.py`
+- `tests/test_prop_batch_roundtrip.py`
+- `tests/test_prop_idempotent.py`
+- `tests/test_prop_major_group.py`
+- `tests/test_prop_number.py`
+- `tests/test_prop_province.py`
+- `tests/test_prop_remark_cross_source.py`
+- `tests/test_prop_remark_reference.py`
+- `tests/test_prop_subject.py`
+
+**输入输出契约**
+
+- `tests/test_input_contract.py`
+- `tests/test_output_contract_real.py`
+- `tests/test_output_schema.py`
+- `tests/test_match_only_sheet.py`
+- `tests/test_match_metadata.py`
+- `tests/test_match_scores.py`
+- `tests/test_main_smoke.py`
+
+**配置与运行路径**
+
+- `tests/test_config.py`
+- `tests/test_config_new_validation.py`
+- `tests/test_config_normalizer_checks.py`
+- `tests/test_run_paths.py`
+
+**其他**
+
+- `tests/test_loader.py`
+- `tests/test_plan_tags.py`
+- `tests/test_preview_b_batch.py`
+- `tests/test_static_no_plan_type.py`
+
+结果自检脚本：`selftest_new_schema.py`（用法见“使用文档”的自检一节）。
 
 ## 九、已知限制
 
