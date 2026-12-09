@@ -28,7 +28,7 @@ def _tables():
         {"school_id": UNKNOWN, "province": "130000", "major_name": "专业三"},
     ])
     a["批次类型"] = "普通类"
-    a["专业标签"] = ["", "师范", "", ""]
+    a["专业标签"] = ["", "师范", "中外合作", ""]
     a["编号"] = [1, 2, 3, 4]
     a["计划人数"] = [None, 5, None, None]
     a["自定义日期"] = [None, pd.Timestamp("2026-01-02"), None, None]
@@ -132,19 +132,20 @@ def test_o01_o02_real_xlsx_roundtrip(tmp_path, monkeypatch):
                 assert _same(src, got), f"BSHEET {col}: {src!r} != {got!r}"
     assert str(sb.at[3, "匹配状态"]).startswith("未参与匹配")
 
-    # R705：正/反向单侧空 + 双方空正常编号
+    # R705：2026-12-09 起只允许“A 有标签、B 空”这个方向（B 有标签、A 空 -> 不配）
     sa = sa.set_index(pd.Index(range(len(sa))))
     r705 = sa[sa["match_rule"] == config.RULE_STAGE2]
-    assert len(r705) == 2
+    assert len(r705) == 1
     for _, row in r705.iterrows():
         assert config.RISK_PROF_EMPTY in str(row["risk"])
         assert config.RISK_PROF_EMPTY in str(row["reason_desc"])
         assert row["match_level_cn"] == "弱匹配" or "弱" in str(row["match_level_cn"])
-    both_empty = sa[(sa["match_rule"] != config.RULE_STAGE2) & (sa["match_status"] == "MATCH")]
-    assert len(both_empty) == 1
-    row = both_empty.iloc[0]
-    assert config.RISK_PROF_EMPTY not in str(row["risk"])
-    assert config.RISK_PROF_EMPTY not in str(row["reason_desc"])
+    # 非 R705 的两条：一条标签一致、一条双方都空，都不应带“专业标签单侧为空”
+    non_r705 = sa[(sa["match_rule"] != config.RULE_STAGE2) & (sa["match_status"] == "MATCH")]
+    assert len(non_r705) == 2
+    for _, row in non_r705.iterrows():
+        assert config.RISK_PROF_EMPTY not in str(row["risk"])
+        assert config.RISK_PROF_EMPTY not in str(row["reason_desc"])
 
     # 严格 selftest 对好输出 exit 0
     assert st.main(["--input-a", str(a_path), "--input-b", str(b_path),

@@ -29,11 +29,17 @@ def prof_set(raw):
 
 
 def prof_category(sa, sb):
-    """返回 'both_empty' | 'one_empty' | 'consistent' | 'eliminate'（v3 规则）。"""
+    """返回 'both_empty' | 'one_empty' | 'consistent' | 'eliminate'（v3 规则 + 2026-12-09 补充）。
+
+    2026-12-09：**B 有专业标签、A 没有 → eliminate**（不允许无标签的 A 去配带标签的 B）；
+    A 有标签、B 无标签仍为 'one_empty'（允许匹配，结果记 R705）。
+    """
     if not sa and not sb:
         return "both_empty"
-    if not sa or not sb:
-        return "one_empty"
+    if not sa:
+        return "eliminate"   # A 空、B 有标签：不配
+    if not sb:
+        return "one_empty"   # A 有标签、B 空：允许
     small, big = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
     return "consistent" if small <= big else "eliminate"
 

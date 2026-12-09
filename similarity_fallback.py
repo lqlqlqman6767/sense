@@ -329,6 +329,11 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
     # 不按行序/ID 抢先占用。
     existence = {}
     demand = {}
+    # 性能：先按四键把空闲 B 分桶，避免每条无文本 A 都从头扫一遍全部 B。
+    # 判定条件与逐行扫描完全相同（四键相等 -> 科类+专业标签相等 -> 双方都无文本 -> guard）。
+    b_by_key = {}
+    for _, b_row in b_part.iterrows():
+        b_by_key.setdefault(tuple(b_row[k] for k in keys), []).append(int(b_row["b_pos"]))
     for a_pos in a_idx:
         if int(a_pos) in used_a or str(final.at[int(a_pos), "status"]) == "MATCH":
             continue
@@ -338,11 +343,8 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
         a_mkey = tuple(a_std_row.get(k) for k in keys)
         a_key = (a_std_row.get("subject"), a_std_row.get("prof_set"))
         cands = []
-        for _, b_row in b_part.iterrows():
-            b_pos = int(b_row["b_pos"])
+        for b_pos in b_by_key.get(a_mkey, ()):
             if b_pos in used_b:
-                continue
-            if tuple(b_row[k] for k in keys) != a_mkey:
                 continue
             b_std_row = B_std.iloc[b_pos]
             if (b_std_row.get("subject"), b_std_row.get("prof_set")) != a_key:
@@ -352,7 +354,7 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
             if guard is not None and not guard("similarity_no_text", A_std, B_std,
                                                int(a_pos), b_pos):
                 continue
-            cands.append({"b_pos": b_pos, "b_id": str(b_row["b_id"])})
+            cands.append({"b_pos": b_pos, "b_id": str(b_std_row["b_id"])})
         if cands:
             existence[int(a_pos)] = cands
             for c in cands:

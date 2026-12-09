@@ -6,7 +6,8 @@
 - 专业备注精确核心
 - 关键词标签
 - 批次
-不做模糊相似度，不抢占初版已匹配 B。
+- 备注相似度（按原值 0–1 计入，不放大）
+不抢占初版已匹配 B。
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from collections import Counter, defaultdict
 import conflict_check
 import numpy as np
 import pandas as pd
+import similarity_fallback
 
 
 def _text(v):
@@ -95,6 +97,9 @@ def apply_second_pass(A_std, B_std, final, guard=None):
                 score += min(shared, 3) * 2
             if _text(a.get("batch_name")) and _text(a.get("batch_name")) == _text(b.get("batch_name")):
                 score += 1
+            # 备注相似度：按原值 0–1 计入，权重不超过 1
+            score += similarity_fallback.score_pair(a, b)
+            score = round(score, 6)
             if score <= 0:
                 continue
             candidates.append({

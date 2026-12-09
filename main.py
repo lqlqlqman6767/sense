@@ -593,7 +593,29 @@ def run_matching(A_raw, B_kept, a_batch, prov_list, cfg=config, plan_dict=None, 
         bulk = bulk_unmatched(A_std, cs)
 
     with stage("全局唯一检查", len(A_std), seconds):
-        finals, alloc_stats = allocate(results, index.frame)
+        bid_pos = {str(x): j for j, x in enumerate(B_std["b_id"])}
+        sim_cache = {}
+
+        def _alloc_sim(a_pos, b_id):
+            """分配阶段的相似度：None=双方没有可比文本；<=0=双方都有文本但无共同点。"""
+            key = (int(a_pos), str(b_id))
+            if key in sim_cache:
+                return sim_cache[key]
+            j = bid_pos.get(str(b_id))
+            if j is None:
+                sim_cache[key] = None
+                return None
+            a_row = A_std.iloc[int(a_pos)]
+            b_row = B_std.iloc[int(j)]
+            if not similarity_fallback._has_text(similarity_fallback._row_text(a_row)) or \
+                    not similarity_fallback._has_text(similarity_fallback._row_text(b_row)):
+                sim_cache[key] = None
+                return None
+            value = similarity_fallback.score_pair(a_row, b_row)
+            sim_cache[key] = value
+            return value
+
+        finals, alloc_stats = allocate(results, index.frame, sim_fn=_alloc_sim)
         final = _build_final(A_std, finals, bulk)
         final, released_count = _reassign_released_by_similarity(
             final, A_std, B_std, guard=remedy_guard)

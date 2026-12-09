@@ -68,7 +68,8 @@ def test_keyword_group_mutual_exclusion_is_hard():
 def test_prof_category_v3():
     assert hr.prof_category(frozenset(), frozenset()) == "both_empty"
     assert hr.prof_category(frozenset({"师范"}), frozenset()) == "one_empty"
-    assert hr.prof_category(frozenset(), frozenset({"师范"})) == "one_empty"
+    # 2026-12-09：B 有标签、A 无标签 -> 不配
+    assert hr.prof_category(frozenset(), frozenset({"师范"})) == "eliminate"
     assert hr.prof_category(frozenset({"师范"}), frozenset({"师范", "中外合作"})) == "consistent"
     assert hr.prof_category(frozenset({"师范"}), frozenset({"中外合作"})) == "eliminate"
     assert hr.prof_pref(frozenset({"师范"}), frozenset({"师范"})) == 3

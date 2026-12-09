@@ -62,11 +62,12 @@ def test_m04b_r705_by_new_label_only(tmp_path, monkeypatch):
     for old in ("", "中外合作"):
         row = _row(_run(tmp_path / f"n{old or 'e'}", monkeypatch, _a("师范", old), _b("师范")))
         assert row["match_rule"] != config.RULE_STAGE2 and config.RISK_PROF_EMPTY not in str(row["reason_desc"])
-    # 新标签单侧空 → R705，即使旧性质非空
-    row = _row(_run(tmp_path / "one1", monkeypatch, _a("", "师范"), _b("师范")))
-    assert row["match_rule"] == config.RULE_STAGE2 and config.RISK_PROF_EMPTY in str(row["risk"])
+    # 新标签单侧空：A 有、B 空 -> 仍 R705（即使旧性质非空）
     row = _row(_run(tmp_path / "one2", monkeypatch, _a("师范", "中外合作"), _b("")))
     assert row["match_rule"] == config.RULE_STAGE2
+    # 2026-12-09：B 有标签、A 无标签 -> 不配
+    row = _row(_run(tmp_path / "one1", monkeypatch, _a("", "师范"), _b("师范")))
+    assert row["match_status"] != "MATCH"
     # 双标签空 → 不 R705，即使旧性质非空
     row = _row(_run(tmp_path / "empty", monkeypatch, _a("", "师范"), _b("")))
     assert row["match_rule"] != config.RULE_STAGE2

@@ -22,9 +22,10 @@ def test_hard_rule_names_align_per_pair():
         "batch_nature": ["提前批", None],
     })
     names = conflict_check._hard_rule_names(A_std, B_std, [0, 1], [0, 1], "standard")
-    assert names == ["专业标签|批次性质", ""]
+    # 2026-12-09：B 有标签、A 无标签 -> 也判冲突
+    assert names == ["专业标签|批次性质", "专业标签"]
     claim = conflict_check._hard_rule_names(A_std, B_std, [0, 1], [0, 1], "claim")
-    assert claim == ["专业标签|批次性质", ""]
+    assert claim == ["专业标签|批次性质", "专业标签"]
 
 
 def test_nan_batch_nature_is_unknown_not_conflict():

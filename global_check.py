@@ -151,10 +151,15 @@ def _key_lookup(edge_keys):
 # ============================================================
 
 
-def _run_group(members, priorities):
+def _run_group(members, priorities, sim_fn=None):
     """members: 参与 A 的下标列表；priorities[i]: 该 A 的优先列表（并列组序列）。
 
-    返回 (ptr, state, holders, best, rejected)：
+    sim_fn(a_pos, b_id) -> 相似度或 None：
+    - None 表示“双方没有可比文本”，不参与判断；
+    - 数值 <= 0 表示双方都有文本但毫无共同点，该候选不可配；
+    - 并列组内若能有高下，取相似度最高的唯一一条；仍并列则保持 TIE。
+
+    返回 (ptr, state, holders, best, rejected, chosen)：
     state[a] ∈ {"HOLD", "EXHAUSTED", ("TIE", group)}。
     """
     ptr = {a: 0 for a in members}
@@ -162,6 +167,7 @@ def _run_group(members, priorities):
     holders = {}
     best = {}
     rejected = {a: [] for a in members}
+    chosen = {}
     free = deque(members)
 
     while free:
@@ -172,10 +178,36 @@ def _run_group(members, priorities):
             continue
         g = groups[ptr[a]]
         if len(g) >= 2:
-            state[a] = ("TIE", g)
-            continue
-        b = g[0].bi
-        k = g[0].rank_code
+            sel = None
+            if sim_fn is not None:
+                scored = [(sim_fn(a, e.bi), e) for e in g]
+                known = [(s, e) for s, e in scored if s is not None]
+                if known:
+                    top = max(s for s, _e in known)
+                    tops = [e for s, e in known if s == top]
+                    if len(tops) == 1 and top > 0:
+                        sel = tops[0]
+                    else:
+                        state[a] = ("TIE", g)
+                        continue
+                else:
+                    state[a] = ("TIE", g)
+                    continue
+            else:
+                state[a] = ("TIE", g)
+                continue
+        else:
+            sel = g[0]
+            if sim_fn is not None:
+                score = sim_fn(a, sel.bi)
+                if score is not None and score <= 0:
+                    rejected[a].append(sel.bi)
+                    ptr[a] += 1
+                    free.append(a)
+                    continue
+        b = sel.bi
+        k = sel.rank_code
+        chosen[a] = sel
         if b not in best or k > best[b]:
             # 严格更优：原并列持有者全部被拒并回退
             for x in holders.get(b, ()):
@@ -192,7 +224,7 @@ def _run_group(members, priorities):
             rejected[a].append(b)
             ptr[a] += 1
             free.append(a)
-    return ptr, state, holders, best, rejected
+    return ptr, state, holders, best, rejected, chosen
 
 
 # ============================================================
@@ -222,10 +254,23 @@ def _unmatched(r, reason, detail):
     )
 
 
-def allocate(results, edge_keys=None):
-    """延迟接受分配。返回 (list[FinalResult], AllocationStats)，条数与顺序同输入。"""
+def allocate(results, edge_keys=None, sim_fn=None):
+    """延迟接受分配。返回 (list[FinalResult], AllocationStats)，条数与顺序同输入。
+
+    sim_fn(a_pos, b_id) 见 _run_group：用于并列组消歧与“双方都有文本但相似度 0”的拒绝。
+    注意：_run_group 内部用的是 results 的下标，这里统一换算成 A 的 a_pos 再回调。
+    """
     results = list(results)
     key_of = _key_lookup(edge_keys)
+
+    if sim_fn is not None:
+        _sim = sim_fn
+        _results = results
+
+        def sim_by_index(i, b_id):
+            return _sim(int(_results[i].a_pos), b_id)
+    else:
+        sim_by_index = None
 
     participants = [
         i for i, r in enumerate(results) if r.status == "MATCH" and r.priority
@@ -255,7 +300,8 @@ def allocate(results, edge_keys=None):
     unassigned_b = 0
 
     for members in buckets.values():
-        ptr, state, holders, _best, rejected = _run_group(members, priorities)
+        ptr, state, holders, _best, rejected, chosen = _run_group(
+            members, priorities, sim_fn=sim_by_index)
         # B 最终持有者行号（只在生成说明文字时使用）
         holder_rows = {
             b: [results[a].a_row for a in hs] for b, hs in holders.items()
@@ -270,17 +316,23 @@ def allocate(results, edge_keys=None):
             else:
                 (a,) = tuple(hs)
                 r = results[a]
+                e = chosen.get(a)
                 if ptr[a] == 0:
                     out[a] = FinalResult(
-                        a_pos=r.a_pos, a_row=r.a_row, status="MATCH", bi=r.bi,
-                        rule=r.rule, level=r.level, evidence=r.evidence,
-                        field_states=r.field_states, risk=tuple(r.risk), reason=None,
-                        assignable=_assignable("MATCH", r.level), fallback=False,
+                        a_pos=r.a_pos, a_row=r.a_row, status="MATCH",
+                        bi=(e.bi if e is not None else r.bi),
+                        rule=(e.rule if e is not None else r.rule),
+                        level=(e.level if e is not None else r.level),
+                        evidence=(dict(e.evidence) if e is not None else r.evidence),
+                        field_states=(dict(e.field_states) if e is not None else r.field_states),
+                        risk=tuple(e.risk) if e is not None else tuple(r.risk), reason=None,
+                        assignable=_assignable("MATCH",
+                                                e.level if e is not None else r.level),
+                        fallback=False,
                     )
                     first_match += 1
                 else:
-                    e = priorities[a][ptr[a]][0]
-                    if e.weak:
+                    if e is not None and e.weak:
                         out[a] = _unmatched(
                             results[a], "U02", weak_text(e.weak))
                         tie_group_u02 += 1
