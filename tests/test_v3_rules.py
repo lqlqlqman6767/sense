@@ -34,12 +34,13 @@ def _frame(rows):
     return pd.DataFrame(data, dtype=object)
 
 
-def test_layer_conflict_is_soft():
+def test_layer_conflict_is_hard():
     A = _frame([{"layer": "本科"}])
     B = _frame([{"layer": "专科"}])
     s = resolver.compare_edges(A, B, [0], [0])
     assert s["layer"][0] == resolver.CONFLICT
-    assert not bool(s["hard_conflict"][0])
+    assert bool(s["hard_conflict"][0]) is True
+    assert "layer" in (s["conflicts"][0] or ())
 
 
 def test_gender_hard_and_weak():

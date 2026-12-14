@@ -52,27 +52,36 @@ def apply_second_pass(A_std, B_std, final, guard=None):
     if review.empty:
         return out, 0
 
-    # A 位置 -> B 候选
+    # A 位置 -> B 候选（过滤缺失必需键的脏行）
     b_groups = defaultdict(list)
-    for bp, row in B_std.iterrows():
+    for bp_idx, row in B_std.iterrows():
         bid = str(row["b_id"])
         if bid in used_b:
             continue
-        key = (row.get("school_id"), row.get("province"), row.get("major_base"))
+        if pd.isna(row.get("school_id")) or pd.isna(row.get("province")) or pd.isna(row.get("major_base")):
+            continue
+        bp = int(row["b_pos"]) if "b_pos" in row and pd.notna(row["b_pos"]) else int(bp_idx)
+        key = (row.get("school_id"), row.get("province"), row.get("major_base"), bool(row.get("collect", False)))
         b_groups[key].append((bp, row))
 
     candidates = []
     for _, ar in review.iterrows():
         ap = int(ar["a_pos"])
         a = A_std.iloc[ap]
-        key = (a.get("school_id"), a.get("province"), a.get("major_base"))
+        if pd.isna(a.get("school_id")) or pd.isna(a.get("province")) or pd.isna(a.get("major_base")):
+            continue
+        key = (a.get("school_id"), a.get("province"), a.get("major_base"), bool(a.get("collect", False)))
         a_core = _text(a.get("remark_major_core"))
         a_kind = _class_kind(_raw(a.get("remark_struct")))
         a_subject = _text(a.get("subject"))
+        a_layer = _text(a.get("layer"))
         a_mask = int(a.get("remark_mask") or 0) | int(a.get("major_name_mask") or 0)
         for bp, b in b_groups.get(key, []):
             b_subject = _text(b.get("subject"))
             if a_subject and b_subject and a_subject != b_subject:
+                continue
+            b_layer = _text(b.get("layer"))
+            if a_layer and b_layer and a_layer != b_layer:
                 continue
             b_core = _text(b.get("remark_major_core"))
             b_kind = _class_kind(_raw(b.get("remark_struct")))
@@ -98,22 +107,44 @@ def apply_second_pass(A_std, B_std, final, guard=None):
             if _text(a.get("batch_name")) and _text(a.get("batch_name")) == _text(b.get("batch_name")):
                 score += 1
             # 备注相似度：按原值 0–1 计入，权重不超过 1
-            score += similarity_fallback.score_pair(a, b)
-            score = round(score, 6)
+            base_score = score
+            sim_val = similarity_fallback.score_pair(a, b)
+            score = round(base_score + sim_val, 6)
             if score <= 0:
                 continue
             candidates.append({
                 "a_pos": ap,
                 "b_pos": int(bp),
                 "b_id": str(b["b_id"]),
+                "base": base_score,
+                "sim": sim_val,
                 "score": score,
                 "kind": a_kind or b_kind or "",
+                "a_text": similarity_fallback._row_text(a),
+                "b_text": similarity_fallback._row_text(b),
             })
 
     if not candidates:
         return out, 0
 
-    # 每个 A 只保留最高分；最高分并列则不选
+    # 先过硬规则校验，避免非法候选占掉 A 的最高分或顶高 B 的争用计数
+    if guard is conflict_check.default_guard:
+        checks = conflict_check.check_pairs(
+            A_std, B_std,
+            [c["a_pos"] for c in candidates],
+            [c["b_pos"] for c in candidates],
+            scope="standard",
+        )
+        candidates = [c for c, ck in zip(candidates, checks) if ck.ok]
+    elif guard is not None:
+        candidates = [
+            c for c in candidates
+            if guard("review_second", A_std, B_std, c["a_pos"], int(c["b_pos"]))
+        ]
+    if not candidates:
+        return out, 0
+
+    # 每个 A 只保留最高分；最高分并列或同基础分下构成 1 对多/局部泛词伪破平则不选
     by_a = defaultdict(list)
     for c in candidates:
         by_a[c["a_pos"]].append(c)
@@ -122,6 +153,11 @@ def apply_second_pass(A_std, B_std, final, guard=None):
         top = max(c["score"] for c in cs)
         best = [c for c in cs if c["score"] == top]
         if len(best) == 1:
+            same_base = [c for c in cs if c["base"] == best[0]["base"] and c["sim"] > 0]
+            if len(same_base) >= 2 and similarity_fallback.has_multi_b_tie(
+                best[0]["a_text"], [c["b_text"] for c in same_base]
+            ):
+                continue
             top_by_a[ap] = best[0]
 
     # 每个 B 只能被一个 A 的最高分候选占用
@@ -134,9 +170,8 @@ def apply_second_pass(A_std, B_std, final, guard=None):
     if not assignments:
         return out, 0
 
+    added = 0
     for ap, c in assignments.items():
-        if guard is not None and not guard("review_second", A_std, B_std, ap, int(c["b_pos"])):
-            continue
         idx = out.index[out["a_pos"].eq(ap)]
         if len(idx) == 0:
             continue
@@ -153,4 +188,5 @@ def apply_second_pass(A_std, B_std, final, guard=None):
         out.at[i, "risk"] = tuple(dict.fromkeys((*risk, "二次匹配")))
         out.at[i, "assignable"] = True
         out.at[i, "fallback"] = False
-    return out, len(assignments)
+        added += 1
+    return out, added

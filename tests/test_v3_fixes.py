@@ -73,7 +73,7 @@ def test_f02_weak_rank_and_review_detail():
 
 def test_f02_global_fallback_never_matches_weak_entry():
     # A1 争 B1 输给 A2 后回退到带性别弱冲突的 B2，必须 REVIEW 而非 MATCH。
-    a1 = _base(layer="专科", gender="原则上男")
+    a1 = _base(layer=None, gender="原则上男")
     r1 = resolver.resolve_one(a1, [
         {"b_id": "B_1", "layer": "本科", "gender": "男"},
         {"b_id": "B_2", "layer": "本科", "gender": "女"},

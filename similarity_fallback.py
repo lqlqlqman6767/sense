@@ -15,6 +15,7 @@ import numbers
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -22,8 +23,9 @@ import pandas as pd
 import config
 import hard_rules as hr
 
-# 只删“办学地点…”子短语，不删同括号内其他特色/地区；不贪婪跨括号
+# 只删“办学地点…”子短语与纯学费数字（如 5720元/年），不删地区/特色；不贪婪跨括号
 _CAMPUS_PHRASE_RE = re.compile(r"办学地点\s*[:：]?\s*[^,，;；()（）\[\]【】{}<>《》]*")
+_TUITION_RE = re.compile(r"\d+(?:\.\d+)?\s*元(?:\s*/\s*(?:学)?年)?")
 _SPLIT_RE = re.compile(r"[()（）\[\]【】{}<>《》,，、;；:：/\\|·\s]+")
 
 
@@ -41,35 +43,130 @@ def _text(v):
 
 
 def _strip_campus(text):
-    """只删除显式“办学地点…”子短语；保留同括号内长基/公费/地区等文字。"""
-    return _CAMPUS_PHRASE_RE.sub(" ", _text(text))
+    """删除显式“办学地点…”子短语与纯学费金额；保留同括号内长基/公费/地区等文字。"""
+    s = _CAMPUS_PHRASE_RE.sub(" ", _text(text))
+    return _TUITION_RE.sub(" ", s)
 
 
-def _tokens(text):
+@lru_cache(maxsize=16384)
+def _norm_segments(text):
+    """与 _tokens_tuple 同口径清洗后切出的有效片段元组（去空白、小写、NFKC）。"""
     s = unicodedata.normalize("NFKC", _strip_campus(text)).casefold()
-    # Unicode P/S 类标点/符号只作分隔，不形成有效 token（.../---/（）/； 均不算文本）
     s = "".join(ch if unicodedata.category(ch)[0] not in ("P", "S") else " " for ch in s)
-    bag = Counter()
+    segs = []
     for segment in _SPLIT_RE.split(s):
         segment = "".join(ch for ch in segment if not ch.isspace())
-        if not segment:
-            continue
+        if segment:
+            segs.append(segment)
+    return tuple(segs)
+
+
+@lru_cache(maxsize=16384)
+def _tokens_tuple(text):
+    bag = Counter()
+    for segment in _norm_segments(text):
         if len(segment) == 1:
             bag[("1", segment)] += 1
         else:
             for i in range(len(segment) - 1):
                 bag[("2", segment[i], segment[i + 1])] += 1
-    return bag
+    return tuple(bag.items())
+
+
+def _tokens(text):
+    return Counter(dict(_tokens_tuple(_text(text))))
+
+
+def match_stats(a_text, b_text):
+    """返回 (dice相似度, B覆盖度, 命中token签名元组)。任一侧无有效文本返回 (0.0, 0.0, ())。"""
+    ta_items = _tokens_tuple(_text(a_text))
+    tb_items = _tokens_tuple(_text(b_text))
+    if not ta_items or not tb_items:
+        return 0.0, 0.0, ()
+    tb = dict(tb_items)
+    matched = []
+    inter = 0
+    for k, v in ta_items:
+        bv = tb.get(k, 0)
+        if bv:
+            m = v if v < bv else bv
+            inter += m
+            matched.append((k, m))
+    if not inter:
+        return 0.0, 0.0, ()
+    total_a = sum(v for _, v in ta_items)
+    total_b = sum(v for _, v in tb_items)
+    dice = round(2.0 * inter / (total_a + total_b), 6) if (total_a + total_b) else 0.0
+    b_cov = inter / total_b if total_b else 0.0
+    matched.sort()
+    return dice, b_cov, tuple(matched)
 
 
 def similarity_score(a_text, b_text):
     """通用无序片段 Dice 相似度，0.0~1.0；任一侧无有效文本返回 0.0。"""
-    ta, tb = _tokens(a_text), _tokens(b_text)
-    if not ta or not tb:
-        return 0.0
-    inter = sum(min(v, tb.get(k, 0)) for k, v in ta.items())
-    total = sum(ta.values()) + sum(tb.values())
-    return round(2.0 * inter / total, 6) if total else 0.0
+    return match_stats(a_text, b_text)[0]
+
+
+def has_multi_b_tie(a_text, b_texts):
+    """判断 A 对多个正分候选 B 是否构成“1对多/无实质区分”的伪破平。
+
+    满足任一条件即视为并列，不得凭 Dice 字长偏差强选其一：
+    1. 1 对多片段覆盖并列：存在 >=2 条 B 在最大完整片段命中 (命中数>=1, 命中比例) 上并列，
+       且各自命中的片段集合不同（如 A 备注列举多个区名，4 字区名比 3 字区名多 1 个二元组）；
+    2. 同局部泛词并列：Dice 最高分 B 仅部分覆盖 (b_cov < 1.0)，且至少有另一条正分 B
+       与它命中了完全相同的局部 token 子集（仅因 B 文本更短而 Dice 更高）。
+    """
+    a_segs = _norm_segments(_text(a_text))
+    if not a_segs or len(b_texts) < 2:
+        return False
+    a_joined = "".join(a_segs)
+
+    # 检查 1：1 对多完整片段命中并列（仅在分值相近 >= 0.5*top_dice 的平行候选间生效，
+    # 排除一个候选是另一候选的子串/前缀如 ABC vs AB，以及 2 字泛词“师范(0.25)”误拦 5 字精准词“润之英才班(0.80)”）
+    scored_all = []
+    for bt in b_texts:
+        dice, b_cov, mkey = match_stats(a_text, bt)
+        if dice > 0:
+            scored_all.append((bt, dice, b_cov, mkey))
+    if len(scored_all) < 2:
+        return False
+    top_dice = max(x[1] for x in scored_all)
+
+    seg_scores = []
+    for bt, dice, _cov, _mkey in scored_all:
+        if dice < 0.5 * top_dice:
+            continue
+        b_segs = [seg for seg in _norm_segments(_text(bt)) if len(seg) >= 2]
+        if not b_segs:
+            continue
+        hit_segs = frozenset(seg for seg in b_segs if seg in a_joined)
+        if hit_segs:
+            seg_scores.append((len(hit_segs), len(hit_segs) / len(b_segs), hit_segs))
+    if len(seg_scores) >= 2:
+        best_pair = max((h, r) for h, r, _ in seg_scores)
+        top_sets = list({hs for h, r, hs in seg_scores if (h, r) == best_pair})
+        if len(top_sets) >= 2:
+            # 确认至少存在一对命中集合互不包含、且各自独有片段互不为子串（真正的 1 对多，如 门头沟区 vs 房山区）
+            has_disjoint = False
+            for idx1 in range(len(top_sets)):
+                for idx2 in range(idx1 + 1, len(top_sets)):
+                    d1 = top_sets[idx1] - top_sets[idx2]
+                    d2 = top_sets[idx2] - top_sets[idx1]
+                    if d1 and d2 and not any(s1 in s2 or s2 in s1 for s1 in d1 for s2 in d2):
+                        has_disjoint = True
+                        break
+                if has_disjoint:
+                    break
+            if has_disjoint:
+                return True
+
+    # 检查 2：最高 Dice 候选仅部分覆盖 B，且与另一候选命中完全相同的局部 token 子集
+    top_items = [x for x in scored_all if x[1] == top_dice]
+    if len(top_items) == 1:
+        _, _, top_cov, top_mkey = top_items[0]
+        if top_cov < 1.0 and sum(1 for _, _, _, mkey in scored_all if mkey == top_mkey) >= 2:
+            return True
+    return False
 
 
 def _row_text(row):
@@ -84,7 +181,7 @@ def _row_text(row):
 
 def _has_text(text):
     """有效文本以实际 token 为准；纯标点/空白不是有效备注。"""
-    return bool(_tokens(text))
+    return bool(_tokens_tuple(_text(text)))
 
 
 def _field_equal(a, b):
@@ -128,7 +225,7 @@ def score_pair(a, b):
 
 
 def _weak_pair(a_prof, b_prof):
-    return (not a_prof) and bool(b_prof)
+    return (not a_prof) != (not b_prof)
 
 
 def _bounded(value, name, allow_zero):
@@ -161,7 +258,17 @@ def _assign(final, A_std, B_std, a_pos, b_pos, b_id, risk_detail):
     final.at[int(a_pos), "assignable"] = True
 
 
-def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trace=None):
+def _frame_texts(frame):
+    """列式提取相似度文本，避免逐行 iloc；规则与 _row_text 严格一致。"""
+    if "similarity_text" in frame.columns:
+        return [_text(v) for v in frame["similarity_text"].to_numpy(dtype=object)]
+    if "remark_major_core" in frame.columns:
+        return [_text(v) for v in frame["remark_major_core"].to_numpy(dtype=object)]
+    return [""] * len(frame)
+
+
+def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trace=None,
+                 batch_guard=None):
     """返回 (final, 新增配对数)。
 
     先按合法候选得分从高到低锁定无歧义的一对一（A/B 均唯一最高），
@@ -185,40 +292,79 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
         return final, 0
 
     keys = ["school_id", "province", "major_base", "collect"]
-    a_part = A_std[keys + ["a_pos"]].copy()
-    a_part["_text"] = [_row_text(A_std.iloc[i]) for i in a_part["a_pos"]]
-    b_part = B_std[keys + ["b_pos", "b_id"]].copy()
-    b_part["_text"] = [_row_text(B_std.iloc[i]) for i in b_part["b_pos"]]
-    b_part = b_part[b_free].copy()
+    req_keys = keys[:3]
+    a_texts_all = _frame_texts(A_std)
+    b_texts_all = _frame_texts(B_std)
+    a_has_all = [_has_text(t) for t in a_texts_all]
+    b_has_all = [_has_text(t) for t in b_texts_all]
+
+    a_req_ok = A_std[req_keys].notna().all(axis=1).to_numpy()
+    b_req_ok = B_std[req_keys].notna().all(axis=1).to_numpy()
+    a_part = A_std.loc[a_req_ok, keys + ["a_pos"]].copy()
+    a_part["_text"] = [a_texts_all[int(i)] for i in a_part["a_pos"]]
+    b_part = B_std.loc[b_free & b_req_ok, keys + ["b_pos", "b_id"]].copy()
+    b_part["_text"] = [b_texts_all[int(i)] for i in b_part["b_pos"]]
 
     merged = a_part.merge(b_part, on=keys, how="inner", suffixes=("_a", "_b"))
     merged = merged[merged["a_pos"].isin(a_idx)].copy()
     if len(merged) == 0:
         return final, 0
 
-    # 每条合法边先过共用 guard；硬冲突最高分不能挡住兼容次高
+    # 先筛出双方均有有效文本的候选对，再统一批量过 guard（与逐对语义一致）
+    m_apos = merged["a_pos"].to_numpy(dtype=np.int64)
+    m_bpos = merged["b_pos"].to_numpy(dtype=np.int64)
+    m_bids = merged["b_id"].astype(str).to_numpy(dtype=object)
+    m_keys = list(zip(*(merged[k].to_numpy(dtype=object) for k in keys)))
+
+    cand_indices = [
+        idx for idx in range(len(merged))
+        if a_has_all[int(m_apos[idx])] and b_has_all[int(m_bpos[idx])]
+    ]
+    if cand_indices:
+        c_apos = [int(m_apos[idx]) for idx in cand_indices]
+        c_bpos = [int(m_bpos[idx]) for idx in cand_indices]
+        if batch_guard is not None:
+            allowed_list = list(batch_guard("similarity", A_std, B_std, c_apos, c_bpos))
+        elif guard is not None:
+            allowed_list = [bool(guard("similarity", A_std, B_std, ap, bp))
+                            for ap, bp in zip(c_apos, c_bpos)]
+        else:
+            allowed_list = [True] * len(cand_indices)
+    else:
+        allowed_list = []
+
     rows = []
-    for _, row in merged.iterrows():
-        a_pos, b_pos = int(row["a_pos"]), int(row["b_pos"])
-        text_a, text_b = _text(row["_text_a"]), _text(row["_text_b"])
-        if not _has_text(text_a) or not _has_text(text_b):
-            continue
-        allowed = guard is None or guard("similarity", A_std, B_std, a_pos, b_pos)
-        score = similarity_score(text_a, text_b)
+    for idx, allowed in zip(cand_indices, allowed_list):
+        a_pos, b_pos = int(m_apos[idx]), int(m_bpos[idx])
+        score = similarity_score(a_texts_all[a_pos], b_texts_all[b_pos])
+        bid = str(m_bids[idx])
         if trace is not None:
             trace.append({"kind": "candidate", "a_pos": a_pos, "b_pos": b_pos,
-                          "b_id": str(row["b_id"]), "score": score,
+                          "b_id": bid, "score": score,
                           "guard": bool(allowed),
                           "reason": "" if allowed else "guard_rejected"})
-        if not allowed:
+        if not allowed or score <= 0:
             continue
-        if score <= 0:
-            continue
-        rows.append({"a_pos": a_pos, "b_pos": b_pos, "b_id": str(row["b_id"]),
-                     "score": score, "key": tuple(row[k] for k in keys)})
+        rows.append({"a_pos": a_pos, "b_pos": b_pos, "b_id": bid,
+                     "score": score, "key": m_keys[idx]})
     used_a = set()
     used_b = set()
+    # 记录已有相似度成功的分组：含本轮 R704 成功，以及前置全局分配阶段
+    # 已通过并列组相似度（RULE_SIMILARITY）成功配对的同分组，保证“残余唯一”不漏配。
     success_keys = set()
+    if "rule" in final.columns:
+        prev_sim_mask = (status == "MATCH") & (final["rule"].to_numpy(dtype=object) == config.RULE_SIMILARITY)
+        if prev_sim_mask.any():
+            if "a_pos" in final.columns:
+                prev_apos = set(int(x) for x in final.loc[prev_sim_mask, "a_pos"])
+            else:
+                prev_apos = set(int(x) for x in np.flatnonzero(prev_sim_mask))
+            for a_pos_v, mkey in zip(
+                a_part["a_pos"].to_numpy(dtype=np.int64),
+                zip(*(a_part[k].to_numpy(dtype=object) for k in keys)),
+            ):
+                if int(a_pos_v) in prev_apos:
+                    success_keys.add(mkey)
     added = 0
 
     # 得分层从高到低；同层反复清理，直到没有新的唯一最高对
@@ -236,6 +382,10 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
                 b_top.setdefault(r["b_pos"], []).append(r)
             picks = []
             for a_pos, grp in a_top.items():
+                if len(grp) >= 2 and has_multi_b_tie(
+                    a_texts_all[a_pos], [b_texts_all[x["b_pos"]] for x in grp]
+                ):
+                    continue  # 1 对多 / 同局部泛词伪破平：不配，留复核
                 top = max(x["score"] for x in grp)
                 if top != level:
                     continue
@@ -261,6 +411,32 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
                 b_top_rows = [x for x in b_grp if x["score"] == level]
                 if len(b_top_rows) != 1:
                     continue  # B 同分多 A：复核
+                if len(b_grp) >= 2:
+                    _, top_cov, top_mkey = match_stats(a_texts_all[a_pos], b_texts_all[b_pos])
+                    if top_cov < 1.0:
+                        top_toks = {k for k, _ in top_mkey}
+                        top_pp = hr.prof_pref(
+                            A_std.iloc[int(a_pos)].get("prof_set"),
+                            B_std.iloc[int(b_pos)].get("prof_set"),
+                        )
+                        blocked_partial = False
+                        for x in b_grp:
+                            if x["a_pos"] == a_pos:
+                                continue
+                            _, _, x_mkey = match_stats(a_texts_all[x["a_pos"]], b_texts_all[b_pos])
+                            x_toks = {k for k, _ in x_mkey}
+                            if top_toks <= x_toks:
+                                x_pp = hr.prof_pref(
+                                    A_std.iloc[int(x["a_pos"])].get("prof_set"),
+                                    B_std.iloc[int(b_pos)].get("prof_set"),
+                                )
+                                # 若竞争者命中严格更多 B token（如 {民族,专项} ⊃ {专项}），
+                                # 或命中相同局部泛词且标签偏好不更差，则最高 Dice 仅源于短文本分母，不配
+                                if len(x_toks) > len(top_toks) or x_pp >= top_pp:
+                                    blocked_partial = True
+                                    break
+                        if blocked_partial:
+                            continue
                 picks.append(top_rows[0])
             if not picks:
                 break
@@ -279,49 +455,68 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
 
     # 残余唯一：只在本轮相似度成功过的分组内；分组键在院校/省份/专业/征集之外
     # 追加**科类**与**专业标签**，历史与物理、不同标签各算一组；A/B 各剩唯一才补配。
+    a_subj_col = A_std["subject"].to_numpy(dtype=object) if "subject" in A_std.columns else [None] * len(A_std)
+    a_prof_col = A_std["prof_set"].to_numpy(dtype=object) if "prof_set" in A_std.columns else [None] * len(A_std)
+    b_subj_col = B_std["subject"].to_numpy(dtype=object) if "subject" in B_std.columns else [None] * len(B_std)
+    b_prof_col = B_std["prof_set"].to_numpy(dtype=object) if "prof_set" in B_std.columns else [None] * len(B_std)
+
     def _fine_key(is_a, pos):
-        row = (A_std if is_a else B_std).iloc[int(pos)]
-        return (row.get("subject"), row.get("prof_set"))
+        pos = int(pos)
+        if is_a:
+            return (a_subj_col[pos], a_prof_col[pos])
+        return (b_subj_col[pos], b_prof_col[pos])
 
     free_a = {}
-    for _, row in a_part.iterrows():
-        a_pos = int(row["a_pos"])
+    a_part_keys = list(zip(*(a_part[k].to_numpy(dtype=object) for k in keys)))
+    for a_pos_v, mkey in zip(a_part["a_pos"].to_numpy(dtype=np.int64), a_part_keys):
+        a_pos = int(a_pos_v)
         if a_pos in used_a or str(final.at[a_pos, "status"]) == "MATCH":
             continue
-        mkey = tuple(row[k] for k in keys)
         if mkey not in success_keys:
             continue
         free_a.setdefault((mkey,) + _fine_key(True, a_pos), []).append(a_pos)
+
     free_b = {}
-    for _, row in b_part.iterrows():
-        b_pos = int(row["b_pos"])
+    b_part_keys = list(zip(*(b_part[k].to_numpy(dtype=object) for k in keys)))
+    b_part_pos = b_part["b_pos"].to_numpy(dtype=np.int64)
+    b_part_bid = b_part["b_id"].astype(str).to_numpy(dtype=object)
+    for b_pos_v, bid, mkey in zip(b_part_pos, b_part_bid, b_part_keys):
+        b_pos = int(b_pos_v)
         if b_pos in used_b:
             continue
-        mkey = tuple(row[k] for k in keys)
         if mkey not in success_keys:
             continue
-        free_b.setdefault((mkey,) + _fine_key(False, b_pos), []).append(
-            (b_pos, str(row["b_id"])))
+        free_b.setdefault((mkey,) + _fine_key(False, b_pos), []).append((b_pos, str(bid)))
 
+    res_cands = []
     for fine, rem_a in free_a.items():
         rem_b = free_b.get(fine, [])
         if len(rem_a) != 1 or len(rem_b) != 1:
             continue
         a_pos = rem_a[0]; b_pos, b_id = rem_b[0]
-        at = _row_text(A_std.iloc[a_pos])
-        bt = _row_text(B_std.iloc[b_pos])
-        score = similarity_score(at, bt)
+        score = similarity_score(a_texts_all[a_pos], b_texts_all[b_pos])
         # 组内只剩这一对：相似度 > 0 就可以配；双方都有文本但相似度为 0 仍不配
-        if _has_text(at) and _has_text(bt) and score <= 0:
+        if a_has_all[a_pos] and b_has_all[b_pos] and score <= 0:
             continue
-        if guard is not None and not guard("similarity_residual", A_std, B_std, a_pos, b_pos):
-            continue
-        _assign(final, A_std, B_std, a_pos, b_pos, b_id, "残余唯一")
-        if trace is not None:
-            trace.append({"kind": "selected", "a_pos": a_pos, "b_pos": b_pos,
-                          "b_id": b_id, "score": score, "reason": "residual_unique"})
-        used_a.add(a_pos); used_b.add(b_pos)
-        added += 1
+        res_cands.append((a_pos, b_pos, b_id, score))
+
+    if res_cands:
+        if batch_guard is not None:
+            res_ok = list(batch_guard("similarity_residual", A_std, B_std,
+                                      [x[0] for x in res_cands], [x[1] for x in res_cands]))
+        elif guard is not None:
+            res_ok = [bool(guard("similarity_residual", A_std, B_std, x[0], x[1])) for x in res_cands]
+        else:
+            res_ok = [True] * len(res_cands)
+        for (a_pos, b_pos, b_id, score), ok in zip(res_cands, res_ok):
+            if not ok:
+                continue
+            _assign(final, A_std, B_std, a_pos, b_pos, b_id, "残余唯一")
+            if trace is not None:
+                trace.append({"kind": "selected", "a_pos": a_pos, "b_pos": b_pos,
+                              "b_id": b_id, "score": score, "reason": "residual_unique"})
+            used_a.add(a_pos); used_b.add(b_pos)
+            added += 1
 
     # 备注存在性兜底：A 无实质文本时，只能与**同科类、同专业标签**且同样无实质文本的 B 配对；
     # B 全有关键字（存在性仅单侧）时不凭空选一个。
@@ -329,36 +524,42 @@ def run_fallback(A_std, B_std, final, threshold=None, gap=None, guard=None, trac
     # 不按行序/ID 抢先占用。
     existence = {}
     demand = {}
-    # 性能：先按四键把空闲 B 分桶，避免每条无文本 A 都从头扫一遍全部 B。
-    # 判定条件与逐行扫描完全相同（四键相等 -> 科类+专业标签相等 -> 双方都无文本 -> guard）。
     b_by_key = {}
-    for _, b_row in b_part.iterrows():
-        b_by_key.setdefault(tuple(b_row[k] for k in keys), []).append(int(b_row["b_pos"]))
-    for a_pos in a_idx:
-        if int(a_pos) in used_a or str(final.at[int(a_pos), "status"]) == "MATCH":
+    for b_pos_v, bid, mkey in zip(b_part_pos, b_part_bid, b_part_keys):
+        b_pos = int(b_pos_v)
+        if b_pos in used_b or b_has_all[b_pos]:
             continue
-        a_std_row = A_std.iloc[int(a_pos)]
-        if _has_text(_row_text(a_std_row)):
+        b_by_key.setdefault((mkey, b_subj_col[b_pos], b_prof_col[b_pos]), []).append((b_pos, str(bid)))
+
+    a_all_keys = list(zip(*(A_std[k].to_numpy(dtype=object) for k in keys)))
+    ex_pairs = []
+    for a_pos_v in a_idx:
+        a_pos = int(a_pos_v)
+        if not a_req_ok[a_pos]:
             continue
-        a_mkey = tuple(a_std_row.get(k) for k in keys)
-        a_key = (a_std_row.get("subject"), a_std_row.get("prof_set"))
-        cands = []
-        for b_pos in b_by_key.get(a_mkey, ()):
+        if a_pos in used_a or str(final.at[a_pos, "status"]) == "MATCH":
+            continue
+        if a_has_all[a_pos]:
+            continue
+        bucket = b_by_key.get((a_all_keys[a_pos], a_subj_col[a_pos], a_prof_col[a_pos]), ())
+        for b_pos, bid in bucket:
             if b_pos in used_b:
                 continue
-            b_std_row = B_std.iloc[b_pos]
-            if (b_std_row.get("subject"), b_std_row.get("prof_set")) != a_key:
+            ex_pairs.append((a_pos, b_pos, bid))
+
+    if ex_pairs:
+        if batch_guard is not None:
+            ex_ok = list(batch_guard("similarity_no_text", A_std, B_std,
+                                     [x[0] for x in ex_pairs], [x[1] for x in ex_pairs]))
+        elif guard is not None:
+            ex_ok = [bool(guard("similarity_no_text", A_std, B_std, x[0], x[1])) for x in ex_pairs]
+        else:
+            ex_ok = [True] * len(ex_pairs)
+        for (a_pos, b_pos, bid), ok in zip(ex_pairs, ex_ok):
+            if not ok:
                 continue
-            if _has_text(_row_text(b_std_row)):
-                continue
-            if guard is not None and not guard("similarity_no_text", A_std, B_std,
-                                               int(a_pos), b_pos):
-                continue
-            cands.append({"b_pos": b_pos, "b_id": str(b_std_row["b_id"])})
-        if cands:
-            existence[int(a_pos)] = cands
-            for c in cands:
-                demand[c["b_pos"]] = demand.get(c["b_pos"], 0) + 1
+            existence.setdefault(a_pos, []).append({"b_pos": b_pos, "b_id": bid})
+            demand[b_pos] = demand.get(b_pos, 0) + 1
 
     for a_pos, cands in existence.items():
         if a_pos in used_a:

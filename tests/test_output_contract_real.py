@@ -13,7 +13,7 @@ import main as app
 import selftest_new_schema as st
 from tests import factories as f
 
-VENV_PY = Path(r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\.venv\Scripts\python.exe")
+VENV_PY = Path(sys.executable)
 BASE_OLD = "安徽科技学院"          # config.SCHOOL_NAME_MAP 命中 -> 安徽科技工程大学
 BASE_NEW = "安徽科技工程大学"
 UNKNOWN = "  不在映射的测试学校  "

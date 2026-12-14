@@ -51,7 +51,7 @@ def test_reason_codes_and_strip_tokens():
 def test_hard_conflict_defaults():
     assert tuple(config.CONFLICT_FIELDS) == ("layer", "subject", "major_group", "code")
     assert config.HARD_CONFLICT == {
-        "layer": False,
+        "layer": True,
         "subject": True,
         "major_group": True,
         "code": False,

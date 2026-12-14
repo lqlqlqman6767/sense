@@ -125,9 +125,22 @@ def norm_school(x):
     return config.SCHOOL_NAME_MAP.get(s, s)
 
 
+_COLLECT_TRUE_VALUES = frozenset({"1", "是", "true", "yes"})
+
+
 def is_collect_batch(x):
     """批次原始/清洗文本是否含“征集”。用于 A/B 征集批次互斥召回。"""
     return "征集" in (norm_text(x) or "")
+
+
+def is_collect_flag(x):
+    """B 表“是否征集”列取值判定：1 / 1.0 / 是 / true / yes 判为 True，其余 False。"""
+    if isinstance(x, bool):
+        return x
+    s = norm_code(x)
+    if s is None:
+        return False
+    return s.lower() in _COLLECT_TRUE_VALUES
 
 
 def norm_province_id(x):
@@ -760,17 +773,16 @@ def _str_keys(col):
 
 
 def vec_map(col, fn):
-    """先转字符串再 factorize，只对唯一值调用标量函数，再 take 回全列。
+    """按字符串键去重，只对唯一值调用标量函数，再映射回全列。
 
-    键为 ``str(x)``，避免 ``1``、``1.0``、``True`` 在对象哈希中被合并；
-    所有标量函数都以 ``str(x)`` 开头，因此对字符串键调用与对原值调用结果相同。
+    键为 ``str(x)``，避免 ``1``、``1.0``、``True`` 在对象哈希中被合并，
+    同时用 Python 字典避免 pandas 3.x ``factorize`` 把含 NUL 字节字符串（如 ``'\\x00'``）
+    与空串误判为同一键。所有标量函数都以 ``str(x)`` 开头，因此对字符串键调用与对原值调用结果相同。
     返回 Series，index 与 ``col`` 一致；fn 的返回值（含元组）原样保留。
     """
-    codes, uniques = pd.factorize(_str_keys(col))
-    mapped = _object_array(len(uniques))
-    for g, u in enumerate(uniques):
-        mapped[g] = fn(u)
-    return pd.Series(mapped.take(codes), index=col.index, dtype=object)
+    keys = [str(x) for x in col.tolist()]
+    cache = {u: fn(u) for u in dict.fromkeys(keys)}
+    return pd.Series([cache[k] for k in keys], index=col.index, dtype=object)
 
 
 def vec_map_pair(first_col, second_col, fn, n_out):
@@ -1219,7 +1231,10 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
     raw_code = _get_col(B_kept, cols["major_code"])
     raw_subject = _get_col(B_kept, cols["subject"])
     raw_batch = _get_col(B_kept, cols["batch"])
-    collect = vec_map(raw_batch, is_collect_batch)
+    collect = vec_map(raw_batch, is_collect_batch).astype(bool)
+    if config.B_COLLECT_COLUMN in B_kept.columns:
+        raw_collect = _get_col(B_kept, config.B_COLLECT_COLUMN)
+        collect = collect | vec_map(raw_collect, is_collect_flag).astype(bool)
     raw_group = _get_col(B_kept, cols["major_group"])
     raw_group_name = (
         _get_col(B_kept, "专业组名称") if "专业组名称" in B_kept.columns
@@ -1289,16 +1304,14 @@ def normalize_b(B_kept, legal, verbose=True, plan_dict=None):
         b_id = _object_array(n)
         b_id[:] = [f"B_{r:08d}" for r in _excel_rows(B_kept).tolist()]
 
+    ex = get_tag_extras()
+    gender_tag_mask = sources["remark_major"]
     if config.B_GENDER_COLUMN in B_kept.columns:
         gender = vec_map(_get_col(B_kept, config.B_GENDER_COLUMN), norm_gender_b)
-        ex = get_tag_extras()
-        keyword_mask = sources["remark_major"]
-        fallback = [gender_from_tags(int(m), ex) for m in keyword_mask]
+        fallback = [gender_from_tags(int(m), ex) for m in gender_tag_mask]
         gender = gender.where(gender.notna(), pd.Series(fallback, dtype=object))
     else:
-        ex = get_tag_extras()
-        keyword_mask = sources["remark_major"]
-        gender = pd.Series([gender_from_tags(int(m), ex) for m in keyword_mask], dtype=object)
+        gender = pd.Series([gender_from_tags(int(m), ex) for m in gender_tag_mask], dtype=object)
 
     data = {
         "b_pos": np.arange(n, dtype=np.int64),

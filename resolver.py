@@ -3,7 +3,7 @@
 
 1. :func:`compare_edges`  按 a_pos / b_pos ``take`` 两侧字段，计算各字段三态、
    ``hard_conflict`` 与硬冲突字段名（每个字段都计算，不在第一个 CONFLICT 处停止）。
-   哪些字段算硬冲突由 ``config.HARD_CONFLICT`` 决定，默认只保留 layer/subject。
+   哪些字段算硬冲突由 ``config.HARD_CONFLICT`` 决定，默认启用 layer/subject/major_group。
 2. :func:`encode_keys`    由三态计算 ``key_code``、核心规则与风险掩码。
    :func:`evaluate_edges` 把两步合成一个入口。
 3. :func:`decide_for_a` / :func:`resolve_candidates` / :func:`resolve_one`

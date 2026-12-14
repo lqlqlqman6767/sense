@@ -16,8 +16,8 @@ def _text(v):
 
 
 def _known_conflict(a, b):
-    """批次/科类/专业组双方都有值且不同：末位一对一也不能覆盖。"""
-    for col in ("subject", "major_group", "batch_name_std"):
+    """层次/批次/科类/专业组双方都有值且不同：末位一对一也不能覆盖。"""
+    for col in ("layer", "subject", "major_group", "batch_name_std"):
         av, bv = _text(a.get(col)), _text(b.get(col))
         if av and bv and av != bv:
             return True
@@ -42,7 +42,9 @@ def apply_last_pair(A_std, B_std, final, guard=None):
     for _, row in review.iterrows():
         ap = int(row["a_pos"])
         a = A_std.iloc[ap]
-        key = (a.get("school_id"), a.get("province"), a.get("major_base"))
+        if pd.isna(a.get("school_id")) or pd.isna(a.get("province")) or pd.isna(a.get("major_base")):
+            continue
+        key = (a.get("school_id"), a.get("province"), a.get("major_base"), bool(a.get("collect", False)))
         a_by_key[key].append(ap)
 
     b_by_key = defaultdict(list)
@@ -50,7 +52,9 @@ def apply_last_pair(A_std, B_std, final, guard=None):
         bid = str(b["b_id"])
         if bid in used_b:
             continue
-        key = (b.get("school_id"), b.get("province"), b.get("major_base"))
+        if pd.isna(b.get("school_id")) or pd.isna(b.get("province")) or pd.isna(b.get("major_base")):
+            continue
+        key = (b.get("school_id"), b.get("province"), b.get("major_base"), bool(b.get("collect", False)))
         b_by_key[key].append((bp, b))
 
     assignments = []

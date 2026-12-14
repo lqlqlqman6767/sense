@@ -14,6 +14,7 @@ import config
 from errors import InputError
 
 _ENGINE_FALLBACK = "openpyxl"
+_OPENPYXL_FALLBACK_MAX_MB = 50
 _calamine_missing_warned = False
 
 
@@ -60,12 +61,36 @@ def read_table(path, sheet=0, engine=None, strip_headers=True) -> pd.DataFrame:
             if engine is None:
                 engine = config.EXCEL_READ_ENGINE
             engine = _resolve_engine(engine)
-            df = pd.read_excel(
-                abs_path, sheet_name=sheet, dtype=object, engine=engine,
-                keep_default_na=False, na_values=[],
-            )
+            try:
+                df = pd.read_excel(
+                    abs_path, sheet_name=sheet, dtype=object, engine=engine,
+                    keep_default_na=False, na_values=[],
+                )
+            except Exception as e:  # noqa: BLE001 - calamine 声明范围撑大时自动回退 openpyxl
+                msg = str(e).lower()
+                is_oom = isinstance(e, MemoryError) or "memory allocation" in msg
+                if engine == "calamine" and is_oom:
+                    size_mb = abs_path.stat().st_size / (1024 * 1024)
+                    if size_mb <= _OPENPYXL_FALLBACK_MAX_MB:
+                        print(f"[警告] calamine 读取 {abs_path.name}（{size_mb:.1f} MB）内存不足（{e}），"
+                              f"自动回退 openpyxl（速度较慢，建议清理表格多余空行空列或另存为 CSV）")
+                        df = pd.read_excel(
+                            abs_path, sheet_name=sheet, dtype=object, engine=_ENGINE_FALLBACK,
+                            keep_default_na=False, na_values=[],
+                        )
+                    else:
+                        raise RuntimeError(
+                            f"calamine 内存不足且文件过大（{size_mb:.1f} MB > {_OPENPYXL_FALLBACK_MAX_MB} MB），"
+                            f"拒绝自动回退 openpyxl 以免长时间卡死；建议用 Excel Ctrl+End 清理多余空行空列"
+                            f"或另存为 CSV 再运行（原始错误：{e}）"
+                        ) from e
+                else:
+                    raise
     except Exception as e:  # noqa: BLE001 - 统一包装
-        raise fail(f"{type(e).__name__}: {e}") from e
+        msg = f"{type(e).__name__}: {e}"
+        if (isinstance(e, MemoryError) or "memory allocation" in str(e).lower()) and "另存为 CSV" not in msg:
+            msg += "（建议用 Excel Ctrl+End 清理多余空行空列，或另存为 CSV 再运行）"
+        raise fail(msg) from e
 
     if strip_headers:
         df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
@@ -156,6 +181,9 @@ def check_columns(df: pd.DataFrame, mapping: dict, table: str) -> list:
         missing.append(std)
 
     if table == "B" and set(config.B_COLUMNS) <= set(mapping):
+        collect_col = config.B_COLLECT_COLUMN.strip()
+        if collect_col not in present:
+            print(f"[提示] B 表缺少可选列：{collect_col}，仅按批次名识别征集记录")
         for src, _out in config.SCORE_COLUMNS:
             s = src.strip()
             if s in present:

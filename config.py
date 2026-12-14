@@ -24,10 +24,10 @@ def resolve_path(p):
 
 
 INPUT_A = resolve_path(r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版\XX_eric.xlsx")
-INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12\北京化工大学_已处理.xlsx")
+INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12\28所_已处理.xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
-OUTPUT = resolve_path("output/北京化工大学.xlsx")
+OUTPUT = resolve_path("output/28个匹配结果.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
 SHEET_A = 0
 SHEET_B = 0
@@ -216,6 +216,7 @@ B_EARLY_IMPLICIT_NO_PROVINCES = frozenset()
 B_EARLY_NORMAL_WORDS = ("普通", "常规")
 A_GENDER_COLUMN = "性别要求"
 B_GENDER_COLUMN = "招生性别"
+B_COLLECT_COLUMN = "是否征集"
 GENDER_A_MAP = {"1": "男", "2": "女", "3": "原则上男", "4": "原则上女", "0": "不限"}
 CLAIM_MODE = "on"
 CLAIM_RELEASE = {
@@ -346,12 +347,12 @@ CONFLICT_FIELDS = ("layer", "subject", "major_group", "code")
 
 # 哪些核心字段是硬冲突：True 时双方都有值且不同 -> 直接淘汰（U04）；
 # False 时只作为未命中（不提高 key_code）并记录“xxx不一致”风险，不淘汰候选。
-# layer、code 不是硬冲突；subject、major_group 是硬冲突。
+# code 不是硬冲突；layer、subject、major_group 是硬冲突（2026-12-11：本科/专科层次不一致直接淘汰）。
 # 批次性质与专业标签由 Hard_Rule_Filter 判定（不在本表，也不在 compare_edges 中判定）；
 # 计划标签与“提前”成分已删除，不再参与任何判定；结构化备注（remark_struct）仍由
 # resolver.compare_edges 判定为硬冲突。
 HARD_CONFLICT = {
-    "layer": False,
+    "layer": True,
     "subject": True,
     "major_group": True,
     "code": False,
@@ -599,10 +600,10 @@ def validate_config():
         raise ConfigError(
             f"两侧批次性质映射后的取值集合必须相同且恰含 2 个元素：A={sorted(mapped_a)} B={sorted(mapped_b)}")
 
-    # (d) 13 个列名配置项
+    # (d) 列名配置项
     for name in ("A_PROF_COLUMN", "B_PROF_COLUMN", "A_BATCH_NATURE_COLUMN",
                  "B_BATCH_NATURE_COLUMN", "A_LAYER_COLUMN", "A_NUMBER_COLUMN",
-                 "B_KEYWORD_COLUMN"):
+                 "B_KEYWORD_COLUMN", "B_COLLECT_COLUMN"):
         _nonempty_str(name, g[name])
     for name, _src in g["MATCH_NEW_COLUMNS"]:
         _nonempty_str(name, name)

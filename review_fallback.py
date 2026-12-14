@@ -6,6 +6,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
+import config
 import conflict_check
 import normalizer as nz
 
@@ -28,6 +29,10 @@ def _txt(x):
     if x is None or (isinstance(x, float) and x != x):
         return ""
     return str(x).strip()
+
+
+_FIELD_ORDER = ("group", "code", "subject", "layer", "tag", "name_tag", "remark")
+_FIELD_RANK = {name: rank for rank, name in enumerate(_FIELD_ORDER)}
 
 
 def _unique_a(competitors, b, b_remark=""):
@@ -63,90 +68,182 @@ def _unique_a(competitors, b, b_remark=""):
                     out.append(a)
         return out
 
-    for field in ("group", "code", "subject", "layer", "tag", "name_tag", "remark"):
+    for field in _FIELD_ORDER:
         hs = hits(field)
         if len(hs) == 1:
             return hs[0], field
     return None, ""
 
 
+def _valid_key(school_id, province, major_base):
+    return (
+        school_id is not None and not (isinstance(school_id, float) and school_id != school_id)
+        and province is not None and not (isinstance(province, float) and province != province)
+        and major_base is not None and not (isinstance(major_base, float) and major_base != major_base)
+    )
+
+
 def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None, guard=None):
+    """把可双向唯一确定的 U03 补救为 WEAK；多 A 争用或多空闲 B 并列时保持 REVIEW。
+
+    关键约束：
+    1. 竞争者池必须覆盖同四键组内全部未匹配 REVIEW A（不再因 A_ROWS 为空退化成仅当前 A）；
+    2. 仅保留通过 guard（硬规则）校验的合法 (A, B) 候选；
+    3. 同一 A 若同时被多条空闲 B 以相同最高优先级字段命中，拒绝按表格行序盲选。
+    """
     if guard is None:
         guard = conflict_check.default_guard
-    """把可唯一的 U03 改为 WEAK；不满足条件的保持 REVIEW。"""
     if final.empty or B_std.empty:
         return final, 0
 
     out = final.copy()
+    u03_mask = out["status"].eq("REVIEW") & out["reason"].eq("U03")
+    if not u03_mask.any():
+        return out, 0
+
     A_std = A_std.copy()
     B_std = B_std.copy()
-    if A_raw is not None and "major_remark" in A_raw.columns:
+    a_rem_col = next(
+        (c for c in (config.A_COLUMNS.get("remark_major", "专业备注"), "major_remark")
+         if A_raw is not None and c in A_raw.columns),
+        None,
+    )
+    if a_rem_col is not None:
         if len(A_raw) == len(A_std):
-            A_std["_remark"] = A_raw["major_remark"].reset_index(drop=True)
+            A_std["_remark"] = A_raw[a_rem_col].reset_index(drop=True)
         elif "a_row" in A_raw.columns:
-            rem = {int(r["a_row"]): r["major_remark"] for _, r in A_raw.iterrows()}
+            rem = {int(r["a_row"]): r[a_rem_col] for _, r in A_raw.iterrows()}
             A_std["_remark"] = A_std["a_row"].map(lambda x: rem.get(int(x), "") if pd.notna(x) else "")
         else:
             A_std["_remark"] = ""
     else:
         A_std["_remark"] = ""
-    if B_raw is not None and "b_id" in B_raw.columns and "专业备注" in B_raw.columns:
-        rem_b = {str(r["b_id"]): r["专业备注"] for _, r in B_raw.iterrows()}
+    b_rem_col = next(
+        (c for c in (config.B_COLUMNS.get("remark_major", "关键字"), "专业备注")
+         if B_raw is not None and c in B_raw.columns),
+        None,
+    )
+    if B_raw is not None and "b_id" in B_raw.columns and b_rem_col is not None:
+        rem_b = {str(r["b_id"]): r[b_rem_col] for _, r in B_raw.iterrows()}
         B_std["_remark"] = B_std["b_id"].map(lambda x: rem_b.get(str(x), ""))
     else:
         B_std["_remark"] = ""
 
     used = set(out.loc[out["status"].eq("MATCH"), "bi"].dropna().astype(str))
-    b_by_id = {str(r["b_id"]): r for _, r in B_std.iterrows()}
-    a_by_row = {int(r["a_row"]): r for _, r in A_std.iterrows()}
-    a_pos_by_row = {int(r["a_row"]): int(r["a_pos"]) for _, r in A_std.iterrows()}
+    a_out_idx = {int(r["a_pos"]): idx for idx, r in out.iterrows()}
 
-    # 同一 school/province/base 的 B
+    # 仅收集存在 U03 的四键分组，以及这些分组内的全部未匹配 REVIEW A
+    u03_keys = set()
+    u03_eligible = set()       # 可被本阶段转 MATCH 的 a_pos（U03 本身及其 A_ROWS 中的 REVIEW 竞争者）
+    a_row_to_pos = {}
+    for _, row in out[out["status"].eq("REVIEW")].iterrows():
+        ap = int(row["a_pos"])
+        a = A_std.iloc[ap]
+        if pd.notna(a.get("a_row")):
+            a_row_to_pos[int(a["a_row"])] = ap
+
+    for _, row in out[u03_mask].iterrows():
+        ap = int(row["a_pos"])
+        a = A_std.iloc[ap]
+        if not _valid_key(a.get("school_id"), a.get("province"), a.get("major_base")):
+            continue
+        key = (a["school_id"], a["province"], a["major_base"], bool(a.get("collect", False)))
+        u03_keys.add(key)
+        u03_eligible.add(ap)
+        detail = _txt(row.get("reason_detail"))
+        for grp_rows in A_ROWS_RE.findall(detail):
+            for x in grp_rows.split(","):
+                if x and int(x) in a_row_to_pos:
+                    u03_eligible.add(a_row_to_pos[int(x)])
+
+    if not u03_keys:
+        return out, 0
+
+    group_review_a = defaultdict(list)
+    for _, row in out[out["status"].eq("REVIEW")].iterrows():
+        ap = int(row["a_pos"])
+        a = A_std.iloc[ap]
+        if not _valid_key(a.get("school_id"), a.get("province"), a.get("major_base")):
+            continue
+        key = (a["school_id"], a["province"], a["major_base"], bool(a.get("collect", False)))
+        if key in u03_keys:
+            group_review_a[key].append((ap, a))
+
     b_key = defaultdict(list)
-    for _, r in B_std.iterrows():
-        b_key[(r["school_id"], r["province"], r["major_base"])].append(r)
+    for bp_idx, r in B_std.iterrows():
+        if str(r["b_id"]) in used:
+            continue
+        if not _valid_key(r.get("school_id"), r.get("province"), r.get("major_base")):
+            continue
+        key = (r["school_id"], r["province"], r["major_base"], bool(r.get("collect", False)))
+        if key in u03_keys:
+            bp = int(r["b_pos"]) if "b_pos" in r and pd.notna(r["b_pos"]) else int(bp_idx)
+            b_key[key].append((bp, r))
+
+    # 预先批量完成全部 (A, B) 候选对的硬规则校验
+    all_pairs = []
+    for key in u03_keys:
+        a_list = group_review_a.get(key, [])
+        b_list = b_key.get(key, [])
+        if not a_list or not b_list:
+            continue
+        for ap, _a in a_list:
+            for bp, _b in b_list:
+                all_pairs.append((ap, bp))
+    if not all_pairs:
+        return out, 0
+
+    legal_pairs = set()
+    if guard is conflict_check.default_guard:
+        checks = conflict_check.check_pairs(
+            A_std, B_std,
+            [p[0] for p in all_pairs],
+            [p[1] for p in all_pairs],
+            scope="standard",
+        )
+        for pair, ck in zip(all_pairs, checks):
+            if ck.ok:
+                legal_pairs.add(pair)
+    elif guard is not None:
+        for ap, bp in all_pairs:
+            if guard("review_fallback", A_std, B_std, ap, bp):
+                legal_pairs.add((ap, bp))
+    else:
+        legal_pairs.update(all_pairs)
 
     changed = 0
-    for idx, row in out.iterrows():
-        if row.get("status") != "REVIEW" or row.get("reason") != "U03":
-            continue
-        a = A_std.iloc[int(row["a_pos"])]
-        key = (a["school_id"], a["province"], a["major_base"])
-        candidates = [b for b in b_key.get(key, []) if str(b["b_id"]) not in used]
-        if not candidates:
+    for key in sorted(u03_keys, key=lambda k: tuple(str(x) for x in k)):
+        a_list = group_review_a.get(key, [])
+        b_list = b_key.get(key, [])
+        if not a_list or not b_list:
             continue
 
-        detail = _txt(row.get("reason_detail"))
-        ref_ids = set(B_ID_RE.findall(detail))
-        ref_used = any(str(x) in used for x in ref_ids)
-        # B 已占用且没有剩余同主体：直接跳过（用户原则）
-        if ref_used and not candidates:
-            continue
-
-        competitors = []
-        for r in A_ROWS_RE.findall(detail):
-            for x in r.split(","):
-                if not x:
-                    continue
-                pos = int(x)
-                if pos in a_by_row:
-                    competitors.append(a_by_row[pos])
-        if not competitors:
-            competitors = [a]
-
-        assigned = False
-        for b in candidates:
-            target_a, field = _unique_a(competitors, b, b.get("_remark", ""))
+        # 按组内全部合法未匹配 A 评估每条空闲 B；再检查每个 A 是否只被唯一最佳 B 命中
+        hits_by_a = defaultdict(list)
+        for bp, b in b_list:
+            legal_a = [a for ap, a in a_list if (ap, bp) in legal_pairs]
+            if not legal_a:
+                continue
+            target_a, field = _unique_a(legal_a, b, b.get("_remark", ""))
             if target_a is None:
                 continue
-            target_pos = a_pos_by_row.get(int(target_a["a_row"]))
-            if target_pos is None:
+            target_pos = int(target_a["a_pos"])
+            if target_pos not in u03_eligible:
                 continue
-            target = out[out["a_pos"].eq(target_pos)]
-            if target.empty or target.iloc[0]["status"] == "MATCH":
+            hits_by_a[target_pos].append((_FIELD_RANK[field], field, bp, b))
+
+        for target_pos, b_hits in sorted(hits_by_a.items()):
+            best_rank = min(h[0] for h in b_hits)
+            best_hits = [h for h in b_hits if h[0] == best_rank]
+            if len(best_hits) != 1:
+                # 同一 A 对多条空闲 B 在同等最优字段上并列：绝不按行序盲选
                 continue
-            i = target.index[0]
-            if guard is not None and not guard("review_fallback", A_std, B_std, target_pos, int(b["b_pos"])):
+            _rank, field, bp, b = best_hits[0]
+            bid = str(b["b_id"])
+            if bid in used:
+                continue
+            i = a_out_idx.get(target_pos)
+            if i is None or out.at[i, "status"] == "MATCH":
                 continue
             out.at[i, "status"] = "MATCH"
             out.at[i, "bi"] = b["b_id"]
@@ -155,12 +252,9 @@ def apply_review_fallback(final, A_std, B_std, A_raw=None, B_raw=None, guard=Non
             out.at[i, "reason"] = None
             out.at[i, "reason_detail"] = f"U03补救：{field}唯一选中A"
             out.at[i, "risk"] = ("辅助证据消歧", "弱匹配补救")
+            out.at[i, "assignable"] = True
             out.at[i, "fallback"] = True
-            used.add(str(b["b_id"]))
+            used.add(bid)
             changed += 1
-            assigned = True
-            break
-        if assigned:
-            continue
 
     return out, changed

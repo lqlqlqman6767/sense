@@ -35,35 +35,51 @@ class PairConflicts:
 
 
 def _hard_rule_names(A_std, B_std, a_pos, b_pos, scope):
-    """批次性质/专业标签硬规则；弱类仅在 scope='claim'（R703/R704）放行。
+    """批次性质/专业标签硬规则。
 
+    保留 scope 参数以兼容历史调用签名（当前业务口径下“专业标签单侧为空”
+    由 hr.prof_category 统一放行并最终记 R705，不再按 scope 区分）。
     返回每个配对一个字符串（多个字段用 | 连接，无冲突为空串），与输入等长。
     """
     if "prof_set" not in A_std.columns or "prof_set" not in B_std.columns:
         return ["" for _ in a_pos]
+    a_idx = np.asarray(a_pos, dtype=np.int64)
+    b_idx = np.asarray(b_pos, dtype=np.int64)
+    a_prof = A_std["prof_set"].to_numpy(dtype=object)[a_idx]
+    b_prof = B_std["prof_set"].to_numpy(dtype=object)[b_idx]
+    a_bn = (A_std["batch_nature"].to_numpy(dtype=object)[a_idx]
+            if "batch_nature" in A_std.columns else None)
+    b_bn = (B_std["batch_nature"].to_numpy(dtype=object)[b_idx]
+            if "batch_nature" in B_std.columns else None)
     out = []
-    for ap, bp in zip(np.asarray(a_pos), np.asarray(b_pos)):
-        a = A_std.iloc[int(ap)]
-        b = B_std.iloc[int(bp)]
+    for i in range(len(a_idx)):
         names = []
-        cat = hr.prof_category(a["prof_set"], b["prof_set"])
+        cat = hr.prof_category(a_prof[i], b_prof[i])
         if cat == "eliminate":
             names.append("专业标签")
-        if hr.batch_conflict(a.get("batch_nature"), b.get("batch_nature")):
+        if a_bn is not None and b_bn is not None and hr.batch_conflict(a_bn[i], b_bn[i]):
             names.append("批次性质")
         out.append("|".join(names))
     return out
 
 
 def check_pairs(A_std, B_std, a_pos, b_pos, release=frozenset(), scope="standard"):
-    st = resolver.compare_edges(A_std, B_std, np.asarray(a_pos), np.asarray(b_pos))
-    hard = _hard_rule_names(A_std, B_std, a_pos, b_pos, scope)
+    a_arr = np.asarray(a_pos, dtype=np.int64)
+    b_arr = np.asarray(b_pos, dtype=np.int64)
+    st = resolver.compare_edges(A_std, B_std, a_arr, b_arr)
+    hard = _hard_rule_names(A_std, B_std, a_arr, b_arr, scope)
+    has_collect = "collect" in A_std.columns and "collect" in B_std.columns
+    if has_collect:
+        a_col = A_std["collect"].to_numpy(dtype=bool)[a_arr]
+        b_col = B_std["collect"].to_numpy(dtype=bool)[b_arr]
     out = []
-    for i in range(len(a_pos)):
+    for i in range(len(a_arr)):
         names = list(st["conflicts"][i] or ())
         names += [f"弱冲突:{cat}" for cat, *_ in (st["weak_items"][i] or ())]
         if i < len(hard) and hard[i]:
             names.extend(hard[i].split("|"))
+        if has_collect and bool(a_col[i]) != bool(b_col[i]):
+            names.append("是否征集")
         unreleased, released = [], set()
         for n in dict.fromkeys(names):
             cls = release_class_of(n)

@@ -60,6 +60,9 @@ def attach_fields(A_std, B_std, A_raw, B_raw, A_scope_raw):
 def filter_edges(A_std, B_std, cs, collect=None):
     """按硬规则过滤候选边，重建 CandidateSet（位置不变）。
 
+    注：“是否征集”硬隔离已由候选召回四键 (school_id, province, major_base, collect)
+    提前完成，此处不再重复淘汰；conflict_check.check_pairs 另保留显式兜底校验。
+
     collect 不为 None 时写入：
       evaluated: {a_pos: 评估候选数}
       rejected:  {a_pos: [(b_id, (冲突字段,...)), ...]}

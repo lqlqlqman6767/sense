@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import config
+import rule_engine
 
 # ============================================================
 # 数据结构
@@ -97,9 +98,13 @@ def detail_text(result):
     return base
 
 
-def _risk_with_fallback(risk):
-    tags = set(risk) | {config.RISK_FALLBACK}
+def _risk_with_tags(risk, *extra):
+    tags = set(risk) | set(extra)
     return tuple(t for t in config.RISK_TAGS if t in tags)
+
+
+def _risk_with_fallback(risk):
+    return _risk_with_tags(risk, config.RISK_FALLBACK)
 
 
 # ============================================================
@@ -151,63 +156,85 @@ def _key_lookup(edge_keys):
 # ============================================================
 
 
-def _run_group(members, priorities, sim_fn=None):
+def _expand_slot(a, ridx, g, sim_fn, tie_fn=None):
+    """按需展开单层候选组 g，返回槽位 (entries_tuple, orig_rank_idx, sim_val, broken_by_sim) 或 None。
+
+    - 无 sim_fn 时保持原样；
+    - 单候选若双方都有文本但相似度 <= 0，返回 None（调用方记入 rejected 并推进到下一层）；
+    - 并列组（len >= 2）若有相似度 > 0 的候选：
+      * 先经 tie_fn 检出 1 对多 / 同局部泛词伪破平（若命中则保持并列 TIE）；
+      * 否则仅提取最高相似度梯队（唯一最高则以 broken_by_sim=True 提议，同最高分仍触发 TIE）；
+    - 并列组无任何相似度 > 0 的候选时保留原组 -> 触发 TIE（U02）。
+    """
+    if sim_fn is None:
+        return (g, ridx, None, False)
+    if len(g) == 1:
+        e = g[0]
+        s = sim_fn(a, e.bi)
+        if s is not None and s <= 0:
+            return None
+        return ((e,), ridx, (float(s) if s is not None else None), False)
+    scored = [(sim_fn(a, e.bi), e) for e in g]
+    pos = [(float(s), e) for s, e in scored if s is not None and s > 0]
+    if pos:
+        if tie_fn is not None and len(pos) >= 2 and tie_fn(a, [e.bi for _s, e in pos]):
+            return (tuple(e for _s, e in pos), ridx, None, False)
+        top_s = max(s for s, _e in pos)
+        top = tuple(e for s, e in pos if s == top_s)
+        return (top, ridx, top_s, True)
+    return (g, ridx, None, False)
+
+
+def _run_group(members, priorities, sim_fn=None, tie_fn=None):
     """members: 参与 A 的下标列表；priorities[i]: 该 A 的优先列表（并列组序列）。
 
-    sim_fn(a_pos, b_id) -> 相似度或 None：
+    sim_fn(a_idx, b_id) -> 相似度或 None：
     - None 表示“双方没有可比文本”，不参与判断；
     - 数值 <= 0 表示双方都有文本但毫无共同点，该候选不可配；
-    - 并列组内若能有高下，取相似度最高的唯一一条；仍并列则保持 TIE。
+    - 并列组仅提取最高相似度梯队提议，同分或 1 对多/泛词伪破平仍保持 TIE；
+    - 按层惰性展开：仅在提议推进到对应优先层时才调用 sim_fn / tie_fn，
+      避免对从未触及的次优层做无效相似度计算；
+    - B 择优键：结构化唯一候选 (1, rank_code, 0.0) 严优先于并列组相似度
+      破平候选 (0, sim_key, rank_code)；同为结构化且 rank_code 相等时保持并列 U03，
+      同为相似度破平时按相似度优先、rank_code 次之。
 
     返回 (ptr, state, holders, best, rejected, chosen)：
-    state[a] ∈ {"HOLD", "EXHAUSTED", ("TIE", group)}。
+    state[a] ∈ {"HOLD", "EXHAUSTED", ("TIE", group)}；
+    chosen[a] = (CandidateEntry, orig_rank_idx, sim_val, broken_by_sim)。
     """
     ptr = {a: 0 for a in members}
+    rejected = {a: [] for a in members}
     state = {}
     holders = {}
     best = {}
-    rejected = {a: [] for a in members}
     chosen = {}
     free = deque(members)
 
     while free:
         a = free.popleft()
         groups = priorities[a]
-        if ptr[a] == len(groups):
+        slot = None
+        while ptr[a] < len(groups):
+            ridx = ptr[a]
+            g = groups[ridx]
+            slot = _expand_slot(a, ridx, g, sim_fn, tie_fn=tie_fn)
+            if slot is None:
+                rejected[a].append(g[0].bi)
+                ptr[a] += 1
+                continue
+            break
+        if slot is None:
             state[a] = "EXHAUSTED"
             continue
-        g = groups[ptr[a]]
-        if len(g) >= 2:
-            sel = None
-            if sim_fn is not None:
-                scored = [(sim_fn(a, e.bi), e) for e in g]
-                known = [(s, e) for s, e in scored if s is not None]
-                if known:
-                    top = max(s for s, _e in known)
-                    tops = [e for s, e in known if s == top]
-                    if len(tops) == 1 and top > 0:
-                        sel = tops[0]
-                    else:
-                        state[a] = ("TIE", g)
-                        continue
-                else:
-                    state[a] = ("TIE", g)
-                    continue
-            else:
-                state[a] = ("TIE", g)
-                continue
-        else:
-            sel = g[0]
-            if sim_fn is not None:
-                score = sim_fn(a, sel.bi)
-                if score is not None and score <= 0:
-                    rejected[a].append(sel.bi)
-                    ptr[a] += 1
-                    free.append(a)
-                    continue
+        sub, orig_ridx, sim_val, broken_by_sim = slot
+        if len(sub) >= 2:
+            state[a] = ("TIE", sub)
+            continue
+        sel = sub[0]
         b = sel.bi
-        k = sel.rank_code
-        chosen[a] = sel
+        sim_key = sim_val if (sim_val is not None and sim_val > 0) else 0.0
+        k = (0, sim_key, sel.rank_code) if broken_by_sim else (1, sel.rank_code, 0.0)
+        chosen[a] = (sel, orig_ridx, sim_val, broken_by_sim)
         if b not in best or k > best[b]:
             # 严格更优：原并列持有者全部被拒并回退
             for x in holders.get(b, ()):
@@ -254,10 +281,11 @@ def _unmatched(r, reason, detail):
     )
 
 
-def allocate(results, edge_keys=None, sim_fn=None):
+def allocate(results, edge_keys=None, sim_fn=None, tie_fn=None):
     """延迟接受分配。返回 (list[FinalResult], AllocationStats)，条数与顺序同输入。
 
     sim_fn(a_pos, b_id) 见 _run_group：用于并列组消歧与“双方都有文本但相似度 0”的拒绝。
+    tie_fn(a_pos, b_ids) 可选：检测并列组内的 1 对多/同局部泛词伪破平，命中时保留 U02。
     注意：_run_group 内部用的是 results 的下标，这里统一换算成 A 的 a_pos 再回调。
     """
     results = list(results)
@@ -272,8 +300,21 @@ def allocate(results, edge_keys=None, sim_fn=None):
     else:
         sim_by_index = None
 
+    if tie_fn is not None:
+        _tie = tie_fn
+        _results_t = results
+
+        def tie_by_index(i, b_ids):
+            return _tie(int(_results_t[i].a_pos), b_ids)
+    else:
+        tie_by_index = None
+
     participants = [
-        i for i, r in enumerate(results) if r.status == "MATCH" and r.priority
+        i for i, r in enumerate(results)
+        if r.priority and (
+            r.status == "MATCH"
+            or (sim_by_index is not None and r.status == "REVIEW" and r.reason == "U02")
+        )
     ]
     priorities = {i: results[i].priority for i in participants}
 
@@ -301,7 +342,7 @@ def allocate(results, edge_keys=None, sim_fn=None):
 
     for members in buckets.values():
         ptr, state, holders, _best, rejected, chosen = _run_group(
-            members, priorities, sim_fn=sim_by_index)
+            members, priorities, sim_fn=sim_by_index, tie_fn=tie_by_index)
         # B 最终持有者行号（只在生成说明文字时使用）
         holder_rows = {
             b: [results[a].a_row for a in hs] for b, hs in holders.items()
@@ -316,35 +357,42 @@ def allocate(results, edge_keys=None, sim_fn=None):
             else:
                 (a,) = tuple(hs)
                 r = results[a]
-                e = chosen.get(a)
-                if ptr[a] == 0:
-                    out[a] = FinalResult(
-                        a_pos=r.a_pos, a_row=r.a_row, status="MATCH",
-                        bi=(e.bi if e is not None else r.bi),
-                        rule=(e.rule if e is not None else r.rule),
-                        level=(e.level if e is not None else r.level),
-                        evidence=(dict(e.evidence) if e is not None else r.evidence),
-                        field_states=(dict(e.field_states) if e is not None else r.field_states),
-                        risk=tuple(e.risk) if e is not None else tuple(r.risk), reason=None,
-                        assignable=_assignable("MATCH",
-                                                e.level if e is not None else r.level),
-                        fallback=False,
-                    )
-                    first_match += 1
+                picked = chosen.get(a)
+                if picked is not None:
+                    e, orig_ridx, sim_val, broken_by_sim = picked
                 else:
-                    if e is not None and e.weak:
-                        out[a] = _unmatched(
-                            results[a], "U02", weak_text(e.weak))
-                        tie_group_u02 += 1
-                        continue
-                    out[a] = FinalResult(
-                        a_pos=r.a_pos, a_row=r.a_row, status="MATCH", bi=e.bi,
-                        rule=e.rule, level=e.level, evidence=dict(e.evidence),
-                        field_states=dict(e.field_states),
-                        risk=_risk_with_fallback(e.risk), reason=None,
-                        assignable=_assignable("MATCH", e.level), fallback=True,
-                    )
+                    e, orig_ridx, sim_val, broken_by_sim = None, 0, None, False
+                if e is not None and e.weak:
+                    out[a] = _unmatched(results[a], "U02", weak_text(e.weak))
+                    tie_group_u02 += 1
+                    continue
+                is_fallback = orig_ridx > 0
+                if broken_by_sim:
+                    rule = config.RULE_SIMILARITY
+                    level = rule_engine.level_of(rule)
+                    extra = (config.RISK_WEAK, config.RISK_FALLBACK) if is_fallback else (config.RISK_WEAK,)
+                    risk = _risk_with_tags(e.risk, *extra)
+                    detail = f"并列组相似度{sim_val:.6f}"
+                else:
+                    rule = e.rule if e is not None else r.rule
+                    level = e.level if e is not None else r.level
+                    base_risk = tuple(e.risk) if e is not None else tuple(r.risk)
+                    risk = _risk_with_fallback(base_risk) if is_fallback else base_risk
+                    detail = ""
+                out[a] = FinalResult(
+                    a_pos=r.a_pos, a_row=r.a_row, status="MATCH",
+                    bi=(e.bi if e is not None else r.bi),
+                    rule=rule, level=level,
+                    evidence=(dict(e.evidence) if e is not None else r.evidence),
+                    field_states=(dict(e.field_states) if e is not None else r.field_states),
+                    risk=risk, reason=None, reason_detail=detail,
+                    assignable=_assignable("MATCH", level),
+                    fallback=is_fallback,
+                )
+                if is_fallback:
                     fallback_match += 1
+                else:
+                    first_match += 1
         for a in members:
             st = state[a]
             if st == "EXHAUSTED":
