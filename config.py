@@ -24,10 +24,10 @@ def resolve_path(p):
 
 
 INPUT_A = resolve_path(r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版\XX_eric.xlsx")
-INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12\28所_已处理.xlsx")
+INPUT_B = resolve_path(r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12\1214新增_已处理(1).xlsx")
 INPUT_A_ENCODING = "utf-8-sig"
 SCHOOL_NAME_MAP_FILE = resolve_path("school_name_map.json")
-OUTPUT = resolve_path("output/28个匹配结果.xlsx")
+OUTPUT = resolve_path("output/12.14匹配结果.xlsx")
 KEYWORD_REPORT = resolve_path("output/备注关键词候选.csv")
 SHEET_A = 0
 SHEET_B = 0

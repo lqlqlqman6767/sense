@@ -24,10 +24,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RULE_PATH = os.path.join(BASE_DIR, r"规则表/各省份升学路径细分.xlsx")
 
 # 支持：单个文件 或 目录
-INPUT_PATH = r"C:\Users\kaopuai\Downloads\XX.xlsx"
+INPUT_PATH = r"C:\Users\kaopuai\Downloads\1786792396宁夏2025招生计划-0815-修正分数.xlsx"
 # 说明：原版把 OUTPUT_DIR 当“输出目录”用（os.makedirs + join），这里保持同样的语义，
 # 产物落盘位置与原来完全一致，不改动。
-OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东打标版"
+OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东"
 
 # ---- 输出开关 ----
 # 开关A：是否写回/显示“专业全称”列（只影响输出列，不影响内部用于匹配的合成文本）
@@ -60,13 +60,23 @@ DB_COL_MAJOR_FULLNAME = "专业全称"
 OUT_COL_HITS = "原文字段"
 
 # =========================================================================
-# 附加列开关：国标代码 / 批次类型（一次扫描同时产出三列）
+# 附加列开关：专业国标代码 / 院校国标代码 / 批次类型（一次扫描同时产出四列）
 # =========================================================================
-SW_ADD_STANDARD_CODE = True   # 追加「国标代码」列（插在“专业名称”右边）
-SW_ADD_BATCH_TYPE = True      # 追加「批次类型」列（插在“批次”右边）
+SW_ADD_STANDARD_CODE = True        # 追加「专业国标代码」列（插在“专业名称”右边）
+SW_ADD_SCHOOL_STANDARD_CODE = True # 追加「院校国标代码」列（插在“院校名称”右边）
+SW_ADD_BATCH_TYPE = True           # 追加「批次类型」列（插在“批次”右边）
 
-OUT_COL_STANDARD_CODE = "国标代码"
+OUT_COL_STANDARD_CODE = "专业国标代码"
+OUT_COL_SCHOOL_STANDARD_CODE = "院校国标代码"
 OUT_COL_BATCH_TYPE = "批次类型"
+
+# 院校国标代码表：目标表「院校名称」↔ 代码表「学校名称」
+SCHOOL_STANDARD_CODE_TABLE_PATH = (
+    r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12"
+    r"\数据库院校code_260309最终版(1).xlsx"
+)
+SCHOOL_CODE_COL_NAME = "学校名称"
+SCHOOL_CODE_COL_CODE = "国标代码"
 
 # 国标专业目录（单表）
 STANDARD_CODE_TABLE_PATH = (
@@ -78,6 +88,8 @@ STD_COL_NAME = "专业名称"
 STD_COL_CLASS = "专业类"
 STD_COL_CODE = "国标代码"
 STD_COL_CLASS_CODE = "国标类代码"
+STD_COL_CATEGORY = "门类"
+STD_COL_CATEGORY_CODE = "门类代码"
 
 # 批次名称映射（两张表：Sheet1 带科类，Sheet2 只有省份+批次）
 BATCH_TYPE_TABLE_PATH = (
@@ -1326,31 +1338,35 @@ def load_rule_rows(path: str) -> list[tuple]:
 
 
 # =========================================================================
-# 六点五、国标代码 / 批次类型 查找表
+# 六点五、专业国标代码 / 院校国标代码 / 批次类型 查找表
 # =========================================================================
 
 class ExtraLookups:
-    """三张查找表，全部常驻内存（合计几千个键，几 MB）。"""
+    """五张查找表，全部常驻内存（合计几千个键，几 MB）。"""
 
-    __slots__ = ("std_by_name", "std_by_class", "batch_by_full", "batch_by_prov")
+    __slots__ = ("std_by_name", "std_by_class", "std_by_category",
+                 "batch_by_full", "batch_by_prov", "school_code_by_name")
 
     def __init__(self):
         self.std_by_name: dict[tuple, str] = {}
         self.std_by_class: dict[tuple, str] = {}
+        self.std_by_category: dict[tuple, str] = {}
         self.batch_by_full: dict[tuple, str] = {}
         self.batch_by_prov: dict[tuple, str] = {}
+        self.school_code_by_name: dict[str, str] = {}
 
 
 LOOKUPS = ExtraLookups()
 
 
 def load_standard_code_table(path: str) -> None:
-    """国标专业目录 → 两个字典（与 国标代码.py 的建表逻辑完全一致）。"""
+    """国标专业目录 → 三个字典：专业名称、专业类、门类。"""
     import pandas as pd
 
     df = pd.read_excel(path, dtype=str)
     df.columns = [str(c).strip() for c in df.columns]
-    for c in (STD_COL_LEVEL, STD_COL_NAME, STD_COL_CLASS, STD_COL_CODE, STD_COL_CLASS_CODE):
+    for c in (STD_COL_LEVEL, STD_COL_NAME, STD_COL_CLASS, STD_COL_CODE,
+              STD_COL_CLASS_CODE, STD_COL_CATEGORY, STD_COL_CATEGORY_CODE):
         if c not in df.columns:
             raise ValueError(f"国标目录缺少列：{c}，实际列：{list(df.columns)}")
         df[c] = df[c].fillna("").astype(str).str.strip()
@@ -1369,7 +1385,45 @@ def load_standard_code_table(path: str) -> None:
           .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
           .to_dict()
     )
-    print(f"[INFO] 国标目录：名称键 {len(LOOKUPS.std_by_name)}，专业类键 {len(LOOKUPS.std_by_class)}")
+
+    b3 = df[df[STD_COL_CATEGORY] != ""]
+    LOOKUPS.std_by_category = (
+        b3.groupby([STD_COL_LEVEL, STD_COL_CATEGORY], sort=False)[STD_COL_CATEGORY_CODE]
+          .apply(lambda s: "、".join(dict.fromkeys(x for x in s if x)))
+          .to_dict()
+    )
+    print(f"[INFO] 国标目录：名称键 {len(LOOKUPS.std_by_name)}，"
+          f"专业类键 {len(LOOKUPS.std_by_class)}，门类键 {len(LOOKUPS.std_by_category)}")
+
+
+def load_school_standard_code_table(path: str) -> None:
+    """院校国标代码表 → 归一化「学校名称」: 国标代码。"""
+    import pandas as pd
+
+    df = pd.read_excel(
+        path, dtype=str,
+        usecols=lambda c: str(c).strip() in (SCHOOL_CODE_COL_NAME, SCHOOL_CODE_COL_CODE),
+    )
+    df.columns = [str(c).strip() for c in df.columns]
+    for c in (SCHOOL_CODE_COL_NAME, SCHOOL_CODE_COL_CODE):
+        if c not in df.columns:
+            raise ValueError(f"院校国标代码表缺少列：{c}，实际列：{list(df.columns)}")
+        df[c] = df[c].fillna("").astype(str).str.strip()
+
+    mapping: dict[str, str] = {}
+    for name, code in zip(df[SCHOOL_CODE_COL_NAME], df[SCHOOL_CODE_COL_CODE]):
+        if not name or not code:
+            continue
+        key = norm_text_for_match(name)
+        if not key:
+            continue
+        if key in mapping and mapping[key] != code:
+            print(f"[WARN] 院校国标代码表同名不同码：{name} "
+                  f"({mapping[key]} / {code})，保留首个")
+            continue
+        mapping.setdefault(key, code)
+    LOOKUPS.school_code_by_name = mapping
+    print(f"[INFO] 院校国标代码表：{len(mapping):,} 所院校")
 
 
 def load_batch_type_table(path: str) -> None:
@@ -1749,11 +1803,11 @@ class WriteOptions:
 
 class SheetPlan:
     __slots__ = ("col_of", "extras", "inserted", "max_col", "final_max_col",
-                 "shift_map", "shift_repl", "read_std", "read_batch",
+                 "shift_map", "shift_repl", "read_std", "read_batch", "read_school_code",
                  "col_num", "remap", "insert_specs", "projecting", "strip_beyond")
 
     def __init__(self, col_of, extras, inserted, max_col, final_max_col,
-                 shift_map, read_std, read_batch, remap):
+                 shift_map, read_std, read_batch, read_school_code, remap):
         self.col_of = col_of
         self.extras = extras            # 追加到末尾的列
         self.inserted = inserted        # 插进表中间的列
@@ -1762,6 +1816,7 @@ class SheetPlan:
         self.shift_map = shift_map
         self.read_std = read_std
         self.read_batch = read_batch
+        self.read_school_code = read_school_code
         self.col_num: dict[bytes, int] = {col_letters(c).encode(): c
                                           for c in range(1, max_col + 1)}
         self.remap: dict[int, int] = remap
@@ -1815,14 +1870,20 @@ def make_plan(header_unit: bytes, strings: list[str], options: WriteOptions, hea
         if dim_col <= max_col + 64:
             max_col = max(max_col, dim_col)
 
-    # ---- 要插进表中间的列（按原脚本位置：批次类型在“批次”后、国标代码在“专业名称”后）----
+    # ---- 要插进表中间的列（批次类型在“批次”后、院校国标代码在“院校名称”后、专业国标代码在“专业名称”后）----
     read_std = (SW_ADD_STANDARD_CODE
-                and all(c in col_of for c in (STD_COL_LEVEL, DB_COL_MAJOR_NAME)))
+                and all(c in col_of for c in (STD_COL_LEVEL, DB_COL_MAJOR_NAME))
+                and OUT_COL_STANDARD_CODE not in col_of)
     read_batch = (SW_ADD_BATCH_TYPE
                   and all(c in col_of for c in (BATCH_A_PROV, BATCH_A_SUBJECT, BATCH_A_BATCH)))
+    read_school_code = (SW_ADD_SCHOOL_STANDARD_CODE
+                        and DB_COL_SCHOOL in col_of
+                        and OUT_COL_SCHOOL_STANDARD_CODE not in col_of)
     inserts = []
     if read_batch:
         inserts.append((col_of[BATCH_COL_BATCH], "batch_type", OUT_COL_BATCH_TYPE))
+    if read_school_code:
+        inserts.append((col_of[DB_COL_SCHOOL], "school_std_code", OUT_COL_SCHOOL_STANDARD_CODE))
     if read_std:
         inserts.append((col_of[DB_COL_MAJOR_NAME], "std_code", OUT_COL_STANDARD_CODE))
     inserts.sort(key=lambda x: x[0])
@@ -1864,7 +1925,7 @@ def make_plan(header_unit: bytes, strings: list[str], options: WriteOptions, hea
         extras.append(ExtraCol("hits", OUT_COL_HITS, idx))
 
     return SheetPlan(col_of, extras, inserted, max_col, final_max,
-                     shift_map, read_std, read_batch, remap)
+                     shift_map, read_std, read_batch, read_school_code, remap)
 
 
 class RowReader:
@@ -1917,7 +1978,7 @@ class RowReader:
 
 
 def evaluate_row(engine: LabelEngine, reader: RowReader, unit: bytes, rn: bytes):
-    """计算一行，返回 (labels, hits, 专业全称, 国标代码, 批次类型)。"""
+    """计算一行，返回 (labels, hits, 专业全称, 专业国标代码, 院校国标代码, 批次类型)。"""
     (prov, major_name, major_dir, major_remark, spares, school, tuition,
      level, subject, batch) = reader.read(unit, rn)
     full, text = build_major_fullname_db(major_name, major_dir, major_remark, spares)
@@ -1928,13 +1989,20 @@ def evaluate_row(engine: LabelEngine, reader: RowReader, unit: bytes, rn: bytes)
     std_code = ""
     if reader.level:
         key = (level, major_name)
-        std_code = LOOKUPS.std_by_name.get(key) or LOOKUPS.std_by_class.get(key) or ""
+        std_code = (LOOKUPS.std_by_name.get(key)
+                    or LOOKUPS.std_by_class.get(key)
+                    or LOOKUPS.std_by_category.get(key)
+                    or "")
+
+    school_std_code = ""
+    if school:
+        school_std_code = LOOKUPS.school_code_by_name.get(engine.school_norm(school), "")
 
     batch_type = ""
     if reader.batch:
         batch_type = (LOOKUPS.batch_by_full.get((prov, subject, batch))
                       or LOOKUPS.batch_by_prov.get((prov, batch)) or "")
-    return labels, hits, full, std_code, batch_type
+    return labels, hits, full, std_code, school_std_code, batch_type
 
 
 def transform_row(plan: SheetPlan, unit: bytes, rn: bytes, values: dict) -> bytes:
@@ -1986,12 +2054,13 @@ def build_extra_cells(extras: list[ExtraCol], rn: bytes, labels, hits, full) -> 
 
 
 class Progress:
-    __slots__ = ("rows", "labeled", "std_hits", "batch_hits", "t0", "last")
+    __slots__ = ("rows", "labeled", "std_hits", "school_std_hits", "batch_hits", "t0", "last")
 
     def __init__(self):
         self.rows = 0
         self.labeled = 0
         self.std_hits = 0
+        self.school_std_hits = 0
         self.batch_hits = 0
         self.t0 = time.time()
         self.last = 0
@@ -2081,15 +2150,20 @@ def process_sheet(zf_in: zipfile.ZipFile, zout: zipfile.ZipFile, member: str,
             if rn is None:
                 buf += unit
                 continue
-            labels, hits, full, std_code, batch_type = evaluate_row(engine, reader, unit, rn)
+            labels, hits, full, std_code, school_std_code, batch_type = evaluate_row(
+                engine, reader, unit, rn)
             rows += 1
             progress.tick(bool(labels))
             if std_code:
                 progress.std_hits += 1
+            if school_std_code:
+                progress.school_std_hits += 1
             if batch_type:
                 progress.batch_hits += 1
             unit = transform_row(plan, unit, rn,
-                                 {"std_code": std_code, "batch_type": batch_type})
+                                 {"std_code": std_code,
+                                  "school_std_code": school_std_code,
+                                  "batch_type": batch_type})
             if plan.strip_beyond:
                 unit = _BEYOND_EMPTY.sub(b"", unit)
             extra = build_extra_cells(extras, rn, labels, hits, full)
@@ -2132,7 +2206,7 @@ def scan_sheet_labels(zf_in: zipfile.ZipFile, member: str, strings: list[str],
         rn = row_number(unit)
         if rn is None:
             continue
-        labels, _hits, _full, _std, _bt = evaluate_row(engine, reader, unit, rn)
+        labels, _hits, _full, _std, _school_std, _bt = evaluate_row(engine, reader, unit, rn)
         rows += 1
         if labels:
             sink.update(labels)
@@ -2246,6 +2320,8 @@ def main() -> int:
     engine = build_engine()
     if SW_ADD_STANDARD_CODE:
         load_standard_code_table(STANDARD_CODE_TABLE_PATH)
+    if SW_ADD_SCHOOL_STANDARD_CODE:
+        load_school_standard_code_table(SCHOOL_STANDARD_CODE_TABLE_PATH)
     if SW_ADD_BATCH_TYPE:
         load_batch_type_table(BATCH_TYPE_TABLE_PATH)
     files = iter_input_files(INPUT_PATH)
@@ -2269,7 +2345,9 @@ def main() -> int:
             size_mb = os.path.getsize(dst) / 1048576
             print(f"[OK] {fn} -> {os.path.basename(dst)}  "
                   f"共 {progress.rows:,} 行，命中标签 {progress.labeled:,} 行，"
-                  f"国标代码 {progress.std_hits:,} 行，批次类型 {progress.batch_hits:,} 行，"
+                  f"专业国标代码 {progress.std_hits:,} 行，"
+                  f"院校国标代码 {progress.school_std_hits:,} 行，"
+                  f"批次类型 {progress.batch_hits:,} 行，"
                   f"{size_mb:.1f}MB，耗时 {time.time() - t0:.1f}s", flush=True)
         except Exception as e:  # noqa: BLE001
             failed += 1
