@@ -25,6 +25,7 @@ data/*.xlsx
 data/*.xls
 data/*.csv
 !data/批次.csv
+!data/各省批次映射.xlsx
 data/*.bak
 db_audit.sqlite
 *.log
