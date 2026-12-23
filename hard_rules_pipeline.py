@@ -29,6 +29,14 @@ def attach_fields(A_std, B_std, A_raw, B_raw, A_scope_raw):
     B_std["prof_set"] = [s if isinstance(s, frozenset) else frozenset()
                          for s in _series(B_raw, config.B_PROF_COLUMN, hr.prof_set).to_numpy()]
     B_std["batch_nature"] = list(_series(B_raw, config.B_BATCH_NATURE_COLUMN, hr.batch_nature_b).to_numpy())
+    # 按专业标签归并特定预科的内部匹配专业名称主体（不修改展示/输出的原始专业名称）
+    for frame in (A_std, B_std):
+        if "major_base" in frame.columns and "prof_set" in frame.columns:
+            frame["major_base"] = [
+                hr.map_major_base_by_prof(mb, ps)
+                for mb, ps in zip(frame["major_base"].to_numpy(dtype=object),
+                                  frame["prof_set"].to_numpy(dtype=object))
+            ]
     # A 的批次列默认不参与匹配：清空批次相关标准字段，征集标记恒为否
     for col, val in (("collect", False), ("batch_name", None), ("batch_body", None),
                      ("batch_remark", None), ("early", None), ("segment", None),

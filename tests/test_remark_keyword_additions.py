@@ -72,10 +72,10 @@ def test_police_destination_keywords_and_typo_compatibility():
 
 
 def test_tibet_directional_and_regional_tags():
-    # 定向西藏同时置位“定向”父标签与“定向西藏”子标签，且支持“非西藏生源定向西藏就业”及否定前缀
+    # 定向西藏独立命中“定向西藏”标签，且支持“非西藏生源定向西藏就业”及否定前缀
     for txt in ("定向西藏", "定向西藏就业", "定向:西藏就业", "定向：西藏就业", "非西藏生源定向西藏就业"):
         tags = set(nz.mask_to_tags(nz.tag_mask(nz.norm_text(txt))))
-        assert {"定向", "定向西藏"} <= tags
+        assert "定向西藏" in tags
     assert nz.tag_mask("非定向") == 0
     assert nz.tag_mask("非定向西藏") == 0
 

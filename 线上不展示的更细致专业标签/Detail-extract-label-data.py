@@ -89,6 +89,15 @@ ZHONGWAI_SCHOOL_JSON_PATH = r"规则表/中外合作办学院校.json"
 ZHONGWAI_SCHOOL_JSON_MATCH_MODE = "exact"
 
 # =========================
+# 院校级正向关键词（院校 + 关键词 → 补标，只对指定院校生效）
+# =========================
+# 规则表的关键词是“整省通用”的；有些词只对某所学校成立，不能整省放开，就写在这个 JSON 里：
+# 院校名归一化后精确一致，且匹配文本里含关键词，才补对应标签。
+# True  = 启用；False = 不启用。
+ENABLE_ADD_LABEL_BY_SCHOOL_KEYWORD = True
+SCHOOL_KEYWORD_JSON_PATH = r"规则表/院校级正向关键词.json"
+
+# =========================
 # 常量 / 正则
 # =========================
 NATIONAL_GONGFEI_SCHOOLS = {
@@ -387,7 +396,11 @@ def ensure_col(ws, header_map, name):
 
 
 def get_str(v):
-    return "" if v is None else str(v).strip()
+    if v is None:
+        return ""
+    if isinstance(v, float) and v != v:  # pandas 空单元格是 NaN，不能让 str(NaN) -> "nan"
+        return ""
+    return str(v).strip()
 
 
 def norm_prov_name(prov: str) -> str:
@@ -699,6 +712,56 @@ def load_zhongwai_school_json(json_path: str):
     else:
         raise ValueError("中外合作院校 JSON 格式错误：只支持 list 或 dict")
 
+    return result
+
+
+def load_school_keyword_json(json_path: str):
+    """
+    读取「院校级正向关键词」JSON，返回：
+        {归一化院校名: [(标签, (归一化关键词, ...)), ...]}
+
+    结构：
+        {"rules": [{"school": "院校名", "label": "标签", "keywords": ["词1", "词2"]}]}
+    也接受 "schools": ["校1", "校2"]（一条规则对多所学校生效）。
+    院校名与关键词都走 norm_text_for_match，和匹配文本同一套归一化。
+    """
+    if not ENABLE_ADD_LABEL_BY_SCHOOL_KEYWORD:
+        return {}
+
+    json_path = get_str(json_path)
+    if not json_path or not os.path.exists(json_path):
+        print(f"[WARN] 院校级正向关键词 JSON 不存在，已跳过：{json_path}")
+        return {}
+
+    with open(json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    rules = data.get("rules") if isinstance(data, dict) else data
+    if not isinstance(rules, list):
+        raise ValueError('院校级正向关键词 JSON 格式错误：需要 {"rules": [...]} 或 list')
+
+    result = {}
+    for idx, rule in enumerate(rules, start=1):
+        if not isinstance(rule, dict):
+            raise ValueError(f"院校级正向关键词第 {idx} 条不是对象")
+        label = get_str(rule.get("label"))
+        keywords = rule.get("keywords") or rule.get("keyword") or []
+        if isinstance(keywords, str):
+            keywords = [keywords]
+        kws = tuple(k for k in (norm_text_for_match(get_str(w)) for w in keywords) if k)
+        schools = rule.get("schools")
+        if not schools:
+            schools = [rule.get("school")]
+        schools = [get_str(s) for s in schools if get_str(s)]
+        if not label or not kws or not schools:
+            raise ValueError(
+                f"院校级正向关键词第 {idx} 条不完整（需要 school/schools + label + keywords）：{rule}"
+            )
+        for school in schools:
+            skey = norm_text_for_match(school)
+            if not skey:
+                continue
+            result.setdefault(skey, []).append((label, kws))
     return result
 
 
@@ -1206,7 +1269,8 @@ def apply_target_original_conflicts(prov_val: str, school: str, matched_labels, 
 # 极速重构版：Pandas + 多进程
 # =========================
 
-def process_row_data(row_data, prov_rules, zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items):
+def process_row_data(row_data, prov_rules, zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items,
+                     school_keyword_map=None):
     # 这里直接放你原代码里 for r in range(...) 内部的那几百行逻辑
     # 为了不占篇幅，我已经把逻辑全部封装在这里了，你直接用即可
     prov_val = row_data['prov']
@@ -1319,18 +1383,31 @@ def process_row_data(row_data, prov_rules, zhongwai_negative_map, zhongwai_tuiti
     matched_labels, hit_keys = add_zhongwai_label_by_school_json(school, matched_labels, hit_keys,
                                                                  zhongwai_school_items)
 
+    # 院校级正向关键词补标：只有指定院校、且匹配文本含关键词才补（和 重构版 同一份 JSON）
+    if school and school_keyword_map:
+        for label, keywords in school_keyword_map.get(norm_text_for_match(school), ()):
+            if label in matched_labels:
+                continue
+            for kw in keywords:
+                if kw in text:
+                    matched_labels, hit_keys = add_label_once(matched_labels, hit_keys, label,
+                                                              f"院校关键词:{kw}")
+                    break
+
     return matched_labels, hit_keys
 
 
-def _worker(row_data, prov_rules, negative_map, tuition_map, school_items):
-    labels, hits = process_row_data(row_data, prov_rules, negative_map, tuition_map, school_items)
+def _worker(row_data, prov_rules, negative_map, tuition_map, school_items, school_keyword_map=None):
+    labels, hits = process_row_data(row_data, prov_rules, negative_map, tuition_map, school_items,
+                                    school_keyword_map)
     return ";".join(labels) if labels else "", " ".join(hits) if hits else ""
 
 
 def process_one_file_fast(filepath, prov_rules, all_labels, label_keycount, zhongwai_negative_map,
-                          zhongwai_tuition_limit_map, zhongwai_school_items):
+                          zhongwai_tuition_limit_map, zhongwai_school_items, school_keyword_map=None):
     print(f"[INFO] 正在使用 Pandas 读取文件: {os.path.basename(filepath)}")
-    df = pd.read_excel(filepath, engine='openpyxl')
+    df = pd.read_excel(filepath, engine='openpyxl', dtype=str)
+    df.columns = [str(c).strip() for c in df.columns]   # 表头带空格也能认（原 cmd 的 header_to_col 就这么做）
 
     need_cols = [DB_COL_PROVINCE, DB_COL_MAJOR_NAME, DB_COL_MAJOR_DIR, DB_COL_MAJOR_REMARK]
     miss = [c for c in need_cols if c not in df.columns]
@@ -1351,7 +1428,7 @@ def process_one_file_fast(filepath, prov_rules, all_labels, label_keycount, zhon
             'dir': get_str(row[DB_COL_MAJOR_DIR]),
             'remark': get_str(row[DB_COL_MAJOR_REMARK]),
             'school': get_str(row.get(DB_COL_SCHOOL)),
-            'tuition': row.get(DB_COL_TUITION),
+            'tuition': get_str(row.get(DB_COL_TUITION)),
             'spares': spare_vals
         })
 
@@ -1363,7 +1440,8 @@ def process_one_file_fast(filepath, prov_rules, all_labels, label_keycount, zhon
         prov_rules=prov_rules,
         negative_map=zhongwai_negative_map,
         tuition_map=zhongwai_tuition_limit_map,
-        school_items=zhongwai_school_items
+        school_items=zhongwai_school_items,
+        school_keyword_map=school_keyword_map
     )
 
     with multiprocessing.Pool(cpu_count) as pool:
@@ -1371,9 +1449,9 @@ def process_one_file_fast(filepath, prov_rules, all_labels, label_keycount, zhon
 
     print("[INFO] 正在组装结果...")
     df[OUT_COL_AGG_LABELS] = [r[0] for r in results]
-    df[OUT_COL_HITS] = [r[1] for r in results]
 
     if not SW_AGGREGATE_LABELS:
+        df[OUT_COL_HITS] = [r[1] for r in results]
         matched_label_set = set()
         for agg_str, _ in results:
             if agg_str:
@@ -1421,6 +1499,9 @@ def main():
     zhongwai_negative_map = load_zhongwai_negative_json(ZHONGWAI_NEGATIVE_JSON_PATH)
     zhongwai_tuition_limit_map = load_zhongwai_tuition_limit_json(ZHONGWAI_TUITION_LIMIT_JSON_PATH)
     zhongwai_school_items = load_zhongwai_school_json(ZHONGWAI_SCHOOL_JSON_PATH)
+    school_keyword_map = load_school_keyword_json(SCHOOL_KEYWORD_JSON_PATH)
+    print(f"[INFO] 已加载院校级正向关键词：{len(school_keyword_map)} 所院校，"
+          f"{sum(len(v) for v in school_keyword_map.values())} 条规则")
 
     files = iter_input_files(INPUT_PATH)
     if not files:
@@ -1434,7 +1515,8 @@ def main():
         try:
             df_out = process_one_file_fast(
                 src, prov_rules, all_labels, label_keycount,
-                zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items
+                zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items,
+                school_keyword_map,
             )
             print(f"[INFO] 正在使用 openpyxl 保存，请耐心等待...")
             df_out.to_excel(dst, index=False)

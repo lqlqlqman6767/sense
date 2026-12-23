@@ -637,6 +637,16 @@ def validate_config():
     if not isinstance(g["A_BATCH_PARTICIPATES_AS_REMARK"], bool):
         raise ConfigError("A_BATCH_PARTICIPATES_AS_REMARK 必须是 bool")
 
+    # (i) 按专业标签归并内部专业名称主体规则校验
+    prof_major_map = g["PROF_TAG_MAJOR_BASE_MAP"]
+    if not isinstance(prof_major_map, (tuple, list)):
+        raise ConfigError("PROF_TAG_MAJOR_BASE_MAP 必须是 tuple 或 list")
+    for idx, item in enumerate(prof_major_map):
+        if not isinstance(item, (tuple, list)) or len(item) != 3:
+            raise ConfigError(f"PROF_TAG_MAJOR_BASE_MAP[{idx}] 必须是长度为 3 的元组: {item!r}")
+        for part_name, val in zip(("专业标签", "名称必含词", "目标专业名"), item):
+            _nonempty_str(f"PROF_TAG_MAJOR_BASE_MAP[{idx}].{part_name}", val)
+
     # 规则表校验（延迟导入，避免 config 与 rule_engine 循环导入）
     import rule_engine
 
@@ -712,6 +722,12 @@ def _validate_batch_alias(normalizer, raw):
 A_PROF_COLUMN = "专业标签"
 B_PROF_COLUMN = "标签"
 PROF_SEPARATOR = ";"
+
+# 按专业标签归并内部专业名称主体：(要求包含的专业标签, 原专业名称主体必含子串, 归并后的标准专业名称主体)
+# 仅作用于内部匹配键 major_base，不修改输出表原始“专业名称”列，也不影响其它专业精确同名匹配。
+PROF_TAG_MAJOR_BASE_MAP = (
+    ("边防军人子女预科班", "预科", "边防军人子女预科班"),
+)
 
 # 批次性质：A/B 列名、合法取值集合、取值映射（B 侧“普通批”→“普通类”）
 A_BATCH_NATURE_COLUMN = "批次类型"

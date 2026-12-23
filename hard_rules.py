@@ -54,6 +54,18 @@ def prof_pref(sa, sb):
     return 0
 
 
+def map_major_base_by_prof(major_base, prof_set_val, rules=None):
+    """按专业标签与名称必含子串归并内部匹配键 major_base；不满足条件时原样返回。"""
+    if major_base is None or not isinstance(major_base, str) or not prof_set_val:
+        return major_base
+    if rules is None:
+        rules = getattr(config, "PROF_TAG_MAJOR_BASE_MAP", ())
+    for req_tag, name_substr, target_base in rules:
+        if req_tag in prof_set_val and name_substr in major_base:
+            return target_base
+    return major_base
+
+
 # ---------- 批次性质 ----------
 
 def batch_nature(raw, legal=None, mapping=None):

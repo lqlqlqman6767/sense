@@ -24,10 +24,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RULE_PATH = os.path.join(BASE_DIR, r"规则表/各省份升学路径细分.xlsx")
 
 # 支持：单个文件 或 目录
-INPUT_PATH = r"C:\Users\kaopuai\Downloads\1786792396宁夏2025招生计划-0815-修正分数.xlsx"
+INPUT_PATH = r"C:\Users\kaopuai\Documents\WXWork\1688857750840631\Cache\File\2026-12\辽宁2024-更新后_fine.xlsx"
 # 说明：原版把 OUTPUT_DIR 当“输出目录”用（os.makedirs + join），这里保持同样的语义，
 # 产物落盘位置与原来完全一致，不改动。
-OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\广东"
+OUTPUT_DIR = r"C:\Users\kaopuai\PycharmProjects\WelcomeScreen\ABC\output\1218"
 
 # ---- 输出开关 ----
 # 开关A：是否写回/显示“专业全称”列（只影响输出列，不影响内部用于匹配的合成文本）
@@ -122,6 +122,12 @@ ZHONGWAI_SCHOOL_JSON_PATH = os.path.join(BASE_DIR, r"规则表/中外合作办�
 # exact：院校名称归一化后完全一致才命中；
 # contains：一方包含另一方也命中（适合带括号、校区、项目说明的情况）
 ZHONGWAI_SCHOOL_JSON_MATCH_MODE = "exact"
+
+# ---- 院校级正向关键词（院校 + 关键词 → 补标，只对指定院校生效）----
+# 规则表的关键词是“整省通用”的；有些词（如“国际课程合作”只对应上海师范大学天华学院）
+# 不能整省放开，就写在这里：院校名归一化后精确一致，且匹配文本里含该关键词，才补标签。
+ENABLE_ADD_LABEL_BY_SCHOOL_KEYWORD = True
+SCHOOL_KEYWORD_JSON_PATH = os.path.join(BASE_DIR, r"规则表/院校级正向关键词.json")
 
 # ---- 运行 / 性能参数（新增，可按机器调整）----
 PROGRESS_EVERY_ROWS = 200_000    # 每处理多少行打印一次进度，0=不打印
@@ -815,13 +821,16 @@ class LabelEngine:
     """规则表 + JSON 名单 → 逐行标签。"""
 
     def __init__(self, prov_rules, all_labels, label_keycount, label_index,
-                 zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items):
+                 zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items,
+                 school_keyword_map=None):
         self.prov_rules = prov_rules
         self.all_labels = all_labels
         self.label_keycount = label_keycount
         self.label_index = label_index
         self.zhongwai_negative_map = zhongwai_negative_map
         self.zhongwai_tuition_limit_map = zhongwai_tuition_limit_map
+        # 院校级正向关键词：{归一化院校名: [(标签, (归一化关键词, ...)), ...]}
+        self.school_keyword_map = school_keyword_map or {}
 
         # 院校名 → 归一化结果（院校数量远小于行数）
         self._school_norm_cache: dict[str, str] = {}
@@ -1011,6 +1020,17 @@ class LabelEngine:
         if hit_school and CONFLICT_ZHONGWAI_LABEL not in labels:
             labels.append(CONFLICT_ZHONGWAI_LABEL)
             hits.append(f"中外合作院校JSON:{hit_school}")
+
+        # 8) 院校级正向关键词补标：只有指定院校、且匹配文本含关键词才补
+        if school and self.school_keyword_map:
+            for label, keywords in self.school_keyword_map.get(self.school_norm(school), ()):
+                if label in labels:
+                    continue
+                for kw in keywords:
+                    if kw in text:
+                        labels.append(label)
+                        hits.append(f"院校关键词:{kw}")
+                        break
         return labels, hits
 
     # ---- 目标脚本原有裁决 ----
@@ -1304,6 +1324,51 @@ def load_zhongwai_school_json(json_path: str) -> list[dict]:
     return result
 
 
+def load_school_keyword_json(json_path: str) -> dict:
+    """读取「院校级正向关键词」JSON。
+
+    返回 {归一化院校名: [(标签, (归一化关键词, ...)), ...]}。
+    结构：
+        {"rules": [{"school": "院校名", "label": "标签", "keywords": ["词1", "词2"]}]}
+    也接受 "schools": ["校1", "校2"]（一条规则对多所学校生效）。
+    院校名与关键词都走 norm_text_for_match，和匹配文本同一套归一化。
+    """
+    if not ENABLE_ADD_LABEL_BY_SCHOOL_KEYWORD:
+        return {}
+    if not _json_path_ok(json_path, "院校级正向关键词"):
+        return {}
+    with open(json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    rules = data.get("rules") if isinstance(data, dict) else data
+    if not isinstance(rules, list):
+        raise ValueError("院校级正向关键词 JSON 格式错误：需要 {\"rules\": [...]} 或 list")
+
+    result: dict[str, list] = {}
+    for idx, rule in enumerate(rules, start=1):
+        if not isinstance(rule, dict):
+            raise ValueError(f"院校级正向关键词第 {idx} 条不是对象")
+        label = get_str(rule.get("label"))
+        keywords = rule.get("keywords") or rule.get("keyword") or []
+        if isinstance(keywords, str):
+            keywords = [keywords]
+        kws = tuple(k for k in (norm_text_for_match(get_str(w)) for w in keywords) if k)
+        schools = rule.get("schools")
+        if not schools:
+            schools = [rule.get("school")]
+        schools = [get_str(s) for s in schools if get_str(s)]
+        if not label or not kws or not schools:
+            raise ValueError(
+                f"院校级正向关键词第 {idx} 条不完整（需要 school/schools + label + keywords）：{rule}"
+            )
+        for school in schools:
+            skey = norm_text_for_match(school)
+            if not skey:
+                continue
+            result.setdefault(skey, []).append((label, kws))
+    return result
+
+
 def load_rule_rows(path: str) -> list[tuple]:
     """只读规则表前 3 列（约 500 行，用 openpyxl readable 模式足够快）。"""
     from openpyxl import load_workbook
@@ -1489,6 +1554,33 @@ def xml_escape(s: str) -> str:
     return s
 
 
+_XML_REF_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);|&(amp|lt|gt|quot|apos);")
+_XML_NAMED = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+
+
+def xml_unescape(s: str) -> str:
+    """把 XML 文本里的字符引用还原（&#24180; → 年、&amp; → &）。
+
+    有些工具导出的 xlsx 会把中文写成数字字符引用（&#24180;&#20221; 就是“年份”），
+    openpyxl 会用 ElementTree 正常解码，但我们流式读取 inlineStr 时是直接取 <t> 原文的，
+    必须自己解一遍，否则表头/取值全是 &#...;。
+    """
+    if "&" not in s:
+        return s
+
+    def _sub(m):
+        num = m.group(1)
+        if num:
+            try:
+                n = int(num[1:], 16) if num[0] in "xX" else int(num)
+                return chr(n)
+            except (ValueError, OverflowError):
+                return m.group(0)
+        return _XML_NAMED.get(m.group(2), m.group(0))
+
+    return _XML_REF_RE.sub(_sub, s)
+
+
 def load_shared_strings(zf: zipfile.ZipFile) -> list[str]:
     """解析 sharedStrings.xml，取值方式与 openpyxl 一致（忽略 rPh 注音）。"""
     try:
@@ -1649,7 +1741,10 @@ def _decode_cell(tag: bytes, body: bytes, strings: list[str]):
         ts = re.findall(rb"<t[^>]*>(.*?)</t>", body, re.S)
         if not ts:
             return b""
-        return b"".join(ts).decode("utf-8", "replace")
+        s = b"".join(ts).decode("utf-8", "replace")
+        if "&" in s:
+            s = xml_unescape(s)
+        return s
     if b"<f" in body:
         fs = body.find(b"<f")
         gt = body.find(b">", fs)
@@ -2289,9 +2384,16 @@ def build_engine() -> LabelEngine:
         print(f"[INFO] 已加载中外合作院校补标名单：{len(zhongwai_school_items)} 所院校，"
               f"匹配模式：{ZHONGWAI_SCHOOL_JSON_MATCH_MODE}")
 
+    school_keyword_map = load_school_keyword_json(SCHOOL_KEYWORD_JSON_PATH)
+    if ENABLE_ADD_LABEL_BY_SCHOOL_KEYWORD:
+        n_rules = sum(len(v) for v in school_keyword_map.values())
+        print(f"[INFO] 已加载院校级正向关键词：{len(school_keyword_map)} 所院校，"
+              f"{n_rules} 条规则")
+
     return LabelEngine(
         prov_rules, all_labels, label_keycount, label_index,
         zhongwai_negative_map, zhongwai_tuition_limit_map, zhongwai_school_items,
+        school_keyword_map,
     )
 
 
